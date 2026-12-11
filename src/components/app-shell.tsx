@@ -4,11 +4,13 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Cloud,
   Compass,
   Download,
   FolderArchive,
   HardDrive,
   Luggage,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Upload,
@@ -17,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { useTrek } from "@/lib/store";
 import { cn, getTripCountdown } from "@/lib/utils";
+import { CloudSyncModal } from "./cloud-sync-modal";
 import { ThemeSwitcher } from "./theme-switcher";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -44,8 +47,18 @@ export function AppShell({
   mobileBottomNav,
 }: AppShellProps) {
   const pathname = usePathname();
-  const { trips, isDemoMode, exportDataJson, importDataJson, resetDemoData } = useTrek();
+  const {
+    trips,
+    isDemoMode,
+    exportDataJson,
+    importDataJson,
+    resetDemoData,
+    syncConfigured,
+    syncCode,
+    syncStatus,
+  } = useTrek();
   const [isOffline, setIsOffline] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -216,8 +229,28 @@ export function AppShell({
                 Local-First Workspace
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--trek-muted)]">
-                Saved in this browser. Export JSON anytime to transfer or back up your trips.
+                Saved in this browser. Sync across devices or export JSON anytime.
               </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setSyncModalOpen(true)}
+                className="w-full h-8 text-xs justify-between px-2.5"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Cloud
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      syncCode && syncStatus === "synced"
+                        ? "text-emerald-500"
+                        : syncConfigured
+                          ? "text-[var(--trek-accent)]"
+                          : "text-[var(--trek-muted)]"
+                    )}
+                  />
+                  {syncCode ? "Cloud Sync: Active" : "Set up Cloud Sync"}
+                </span>
+              </Button>
               <div className="grid grid-cols-2 gap-1.5">
                 <Button
                   variant="outline"
@@ -278,7 +311,35 @@ export function AppShell({
               </Badge>
             )}
             {isDemoMode && (
-              <DropdownMenu>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSyncModalOpen(true)}
+                  className="h-9 px-2.5 gap-1.5 rounded-full"
+                  aria-label="Cloud sync across devices"
+                >
+                  {syncStatus === "syncing" ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--trek-accent)]" />
+                  ) : (
+                    <Cloud
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        syncCode && syncStatus === "synced"
+                          ? "text-emerald-500"
+                          : "text-[var(--trek-muted)]"
+                      )}
+                    />
+                  )}
+                  <span className="hidden sm:inline text-xs">
+                    {syncStatus === "syncing"
+                      ? "Syncing…"
+                      : syncCode && syncStatus === "synced"
+                        ? "Synced"
+                        : "Sync"}
+                  </span>
+                </Button>
+                <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="outline"
@@ -306,6 +367,7 @@ export function AppShell({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              </>
             )}
             {headerRight}
             <ThemeSwitcher />
@@ -341,6 +403,8 @@ export function AppShell({
 
       {/* Mobile One-Handed Bottom Navigation */}
       {mobileBottomNav}
+
+      <CloudSyncModal open={syncModalOpen} onOpenChange={setSyncModalOpen} />
     </div>
   );
 }

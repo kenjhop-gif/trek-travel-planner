@@ -1,4 +1,4 @@
-const CACHE_NAME = "trek-offline-v2";
+const CACHE_NAME = "trek-offline-v3";
 const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
 
 self.addEventListener("install", (event) => {
@@ -28,6 +28,11 @@ self.addEventListener("fetch", (event) => {
 
   // Never intercept localhost/dev server requests so local code changes show immediately
   if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    return;
+  }
+
+  // Never cache API routes (e.g. live cloud sync)
+  if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
     return;
   }
 

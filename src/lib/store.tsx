@@ -28,6 +28,17 @@ import {
 import { generateId } from "./utils";
 
 const DEMO_STORAGE_KEY = "trek-demo-store-v1";
+const SYNC_CODE_KEY = "trek-sync-code-v1";
+const SYNC_UPDATED_AT_KEY = "trek-sync-updated-at-v1";
+
+export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
+export type SyncMode = "auto" | "push" | "pull";
+
+export interface SyncResult {
+  ok: boolean;
+  direction?: "pulled" | "pushed" | "up-to-date";
+  error?: string;
+}
 
 interface StorePayload {
   trips: Trip[];
@@ -89,6 +100,13 @@ interface TrekContextValue {
     placesCount: number;
   };
   resetDemoData: () => void;
+  syncConfigured: boolean;
+  syncCode: string | null;
+  syncStatus: SyncStatus;
+  lastSyncedAt: number | null;
+  enableCloudSync: (code: string, mode?: SyncMode) => Promise<SyncResult>;
+  disableCloudSync: () => void;
+  syncNow: (mode?: SyncMode) => Promise<SyncResult>;
 }
 
 const TrekContext = createContext<TrekContextValue | null>(null);
@@ -160,6 +178,47 @@ function saveDemoStore(payload: StorePayload) {
   }
 }
 
+function normalizeStorePayload(raw: unknown): StorePayload | null {
+  if (!raw || typeof raw !== "object") return null;
+  const parsed = raw as Partial<StorePayload>;
+  if (
+    !Array.isArray(parsed.trips) ||
+    !Array.isArray(parsed.flights) ||
+    !Array.isArray(parsed.stays)
+  ) {
+    return null;
+  }
+  return {
+    trips: parsed.trips,
+    flights: parsed.flights,
+    stays: parsed.stays,
+    places: Array.isArray(parsed.places) ? parsed.places : [],
+    lists: Array.isArray(parsed.lists) ? parsed.lists : [],
+    listItems: Array.isArray(parsed.listItems) ? parsed.listItems : [],
+    customPhrases: Array.isArray(parsed.customPhrases) ? parsed.customPhrases : [],
+  };
+}
+
+function readLocalUpdatedAt(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = window.localStorage.getItem(SYNC_UPDATED_AT_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLocalUpdatedAt(ts: number) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SYNC_UPDATED_AT_KEY, String(ts));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function TrekProvider({ children }: { children: React.ReactNode }) {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -170,6 +229,15 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
   const [customPhrases, setCustomPhrases] = useState<CustomPhrase[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(!isSupabaseConfigured);
+  const [syncConfigured, setSyncConfigured] = useState(false);
+  const [syncCode, setSyncCode] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const syncCodeRef = useRef<string | null>(null);
+  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCheckRef = useRef<number>(0);
+  const localUpdatedAtRef = useRef<number>(0);
 
   const snapshotRef = useRef<StorePayload>({
     trips: [],
@@ -191,10 +259,264 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
     customPhrases,
   };
 
+  const applyStorePayload = useCallback(
+    (payload: StorePayload, updatedAt: number) => {
+      setTrips(payload.trips);
+      setFlights(payload.flights);
+      setStays(payload.stays);
+      setPlaces(payload.places);
+      setLists(payload.lists);
+      setListItems(payload.listItems);
+      setCustomPhrases(payload.customPhrases);
+      snapshotRef.current = payload;
+      saveDemoStore(payload);
+      localUpdatedAtRef.current = updatedAt;
+      writeLocalUpdatedAt(updatedAt);
+    },
+    []
+  );
+
+  const pushPayloadToCloud = useCallback(
+    async (
+      code: string,
+      payload: StorePayload,
+      updatedAt: number
+    ): Promise<SyncResult> => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSyncStatus("offline");
+        return { ok: false, error: "Device is offline." };
+      }
+
+      setSyncStatus("syncing");
+      try {
+        const res = await fetch("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ code, updatedAt, data: payload }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          updatedAt?: number;
+          error?: string;
+        };
+
+        if (res.status === 503) {
+          setSyncConfigured(false);
+          setSyncStatus("error");
+          return {
+            ok: false,
+            error: json.error || "Cloud storage is not connected on Vercel yet.",
+          };
+        }
+
+        if (!res.ok || !json.ok) {
+          setSyncStatus("error");
+          return { ok: false, error: json.error || "Failed to push to cloud." };
+        }
+
+        const syncedAt = Date.now();
+        localUpdatedAtRef.current = json.updatedAt ?? updatedAt;
+        writeLocalUpdatedAt(localUpdatedAtRef.current);
+        setSyncConfigured(true);
+        setSyncStatus("synced");
+        setLastSyncedAt(syncedAt);
+        return { ok: true, direction: "pushed" };
+      } catch (err) {
+        const offline = typeof navigator !== "undefined" && !navigator.onLine;
+        setSyncStatus(offline ? "offline" : "error");
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Network error while syncing.",
+        };
+      }
+    },
+    []
+  );
+
+  const scheduleCloudPush = useCallback(
+    (payload: StorePayload, updatedAt: number) => {
+      const activeCode = syncCodeRef.current;
+      if (!activeCode) return;
+
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+      }
+
+      pushTimerRef.current = setTimeout(() => {
+        pushTimerRef.current = null;
+        if (syncCodeRef.current) {
+          void pushPayloadToCloud(syncCodeRef.current, payload, updatedAt);
+        }
+      }, 800);
+    },
+    [pushPayloadToCloud]
+  );
+
+  const runSync = useCallback(
+    async (code: string, mode: SyncMode = "auto"): Promise<SyncResult> => {
+      const trimmed = code.trim();
+      if (trimmed.length < 4) {
+        return { ok: false, error: "Sync code must be at least 4 characters." };
+      }
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSyncStatus("offline");
+        return { ok: false, error: "Device is offline." };
+      }
+
+      setSyncStatus("syncing");
+      try {
+        const res = await fetch("/api/sync", {
+          method: "GET",
+          headers: { "x-trek-sync-code": trimmed },
+          cache: "no-store",
+        });
+
+        const json = (await res.json()) as {
+          configured?: boolean;
+          found?: boolean;
+          updatedAt?: number | null;
+          data?: unknown;
+          error?: string;
+        };
+
+        const configured = Boolean(json.configured);
+        setSyncConfigured(configured);
+
+        if (!configured) {
+          setSyncStatus("idle");
+          return {
+            ok: false,
+            error: "Cloud storage is not connected on Vercel yet.",
+          };
+        }
+
+        if (!res.ok) {
+          setSyncStatus("error");
+          return { ok: false, error: json.error || "Sync check failed." };
+        }
+
+        if (mode === "push") {
+          const now = Date.now();
+          return await pushPayloadToCloud(trimmed, snapshotRef.current, now);
+        }
+
+        const remoteUpdatedAt =
+          typeof json.updatedAt === "number" ? json.updatedAt : 0;
+        const remotePayload = json.found ? normalizeStorePayload(json.data) : null;
+
+        if (mode === "pull") {
+          if (remotePayload) {
+            const ts = remoteUpdatedAt || Date.now();
+            applyStorePayload(remotePayload, ts);
+            setSyncStatus("synced");
+            setLastSyncedAt(Date.now());
+            return { ok: true, direction: "pulled" };
+          }
+          setSyncStatus("idle");
+          return {
+            ok: false,
+            error: "No cloud backup found for that sync code yet.",
+          };
+        }
+
+        // mode === "auto"
+        if (remotePayload && remoteUpdatedAt > localUpdatedAtRef.current) {
+          applyStorePayload(remotePayload, remoteUpdatedAt);
+          setSyncStatus("synced");
+          setLastSyncedAt(Date.now());
+          return { ok: true, direction: "pulled" };
+        }
+
+        if (!remotePayload || localUpdatedAtRef.current > remoteUpdatedAt) {
+          const ts = localUpdatedAtRef.current || Date.now();
+          return await pushPayloadToCloud(trimmed, snapshotRef.current, ts);
+        }
+
+        setSyncStatus("synced");
+        setLastSyncedAt(Date.now());
+        return { ok: true, direction: "up-to-date" };
+      } catch (err) {
+        const offline = typeof navigator !== "undefined" && !navigator.onLine;
+        setSyncStatus(offline ? "offline" : "error");
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Network error while syncing.",
+        };
+      }
+    },
+    [applyStorePayload, pushPayloadToCloud]
+  );
+
+  const enableCloudSync = useCallback(
+    async (code: string, mode: SyncMode = "auto"): Promise<SyncResult> => {
+      const normalized = code.trim();
+      if (normalized.length < 4) {
+        return { ok: false, error: "Sync code must be at least 4 characters." };
+      }
+
+      syncCodeRef.current = normalized;
+      setSyncCode(normalized);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(SYNC_CODE_KEY, normalized);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      return await runSync(normalized, mode);
+    },
+    [runSync]
+  );
+
+  const disableCloudSync = useCallback(() => {
+    if (pushTimerRef.current) {
+      clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    syncCodeRef.current = null;
+    setSyncCode(null);
+    setSyncStatus("idle");
+    setLastSyncedAt(null);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(SYNC_CODE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  const syncNow = useCallback(
+    async (mode: SyncMode = "auto"): Promise<SyncResult> => {
+      if (!syncCodeRef.current) {
+        try {
+          const res = await fetch("/api/sync", { cache: "no-store" });
+          const json = (await res.json()) as { configured?: boolean };
+          setSyncConfigured(Boolean(json.configured));
+          return {
+            ok: false,
+            error: json.configured
+              ? "Enter a Sync Code first."
+              : "Cloud storage is not connected on Vercel yet.",
+          };
+        } catch {
+          return { ok: false, error: "Unable to check cloud sync status." };
+        }
+      }
+      return await runSync(syncCodeRef.current, mode);
+    },
+    [runSync]
+  );
+
   useEffect(() => {
     let active = true;
 
     async function hydrate() {
+      localUpdatedAtRef.current = readLocalUpdatedAt();
+
       const supabase = getSupabaseClient();
       if (supabase) {
         try {
@@ -250,8 +572,33 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
         setLists(demo.lists);
         setListItems(demo.listItems);
         setCustomPhrases(demo.customPhrases);
+        snapshotRef.current = demo;
         setIsDemoMode(true);
         setIsLoading(false);
+
+        let savedCode: string | null = null;
+        try {
+          savedCode = window.localStorage.getItem(SYNC_CODE_KEY);
+        } catch {
+          savedCode = null;
+        }
+
+        if (savedCode && savedCode.trim().length >= 4) {
+          const cleanCode = savedCode.trim();
+          syncCodeRef.current = cleanCode;
+          setSyncCode(cleanCode);
+          lastCheckRef.current = Date.now();
+          void runSync(cleanCode, "auto");
+        } else {
+          fetch("/api/sync", { cache: "no-store" })
+            .then((r) => r.json())
+            .then((j: { configured?: boolean }) => {
+              if (active) setSyncConfigured(Boolean(j.configured));
+            })
+            .catch(() => {
+              // ignore when offline
+            });
+        }
       }
     }
 
@@ -259,16 +606,75 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [runSync]);
 
-  const persistPatch = useCallback((patch: Partial<StorePayload>) => {
-    const next: StorePayload = {
-      ...snapshotRef.current,
-      ...patch,
+  useEffect(() => {
+    const maybeSync = () => {
+      if (!syncCodeRef.current) return;
+      const now = Date.now();
+      if (now - lastCheckRef.current <= 4000) return;
+      lastCheckRef.current = now;
+      void runSync(syncCodeRef.current, "auto");
     };
-    snapshotRef.current = next;
-    saveDemoStore(next);
-  }, []);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        maybeSync();
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === DEMO_STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = normalizeStorePayload(JSON.parse(e.newValue));
+          if (parsed) {
+            setTrips(parsed.trips);
+            setFlights(parsed.flights);
+            setStays(parsed.stays);
+            setPlaces(parsed.places);
+            setLists(parsed.lists);
+            setListItems(parsed.listItems);
+            setCustomPhrases(parsed.customPhrases);
+            snapshotRef.current = parsed;
+            localUpdatedAtRef.current = readLocalUpdatedAt();
+          }
+        } catch {
+          // ignore malformed storage event
+        }
+      }
+    };
+
+    window.addEventListener("focus", maybeSync);
+    window.addEventListener("online", maybeSync);
+    window.addEventListener("storage", handleStorage);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("focus", maybeSync);
+      window.removeEventListener("online", maybeSync);
+      window.removeEventListener("storage", handleStorage);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+      }
+    };
+  }, [runSync]);
+
+  const persistPatch = useCallback(
+    (patch: Partial<StorePayload>) => {
+      const next: StorePayload = {
+        ...snapshotRef.current,
+        ...patch,
+      };
+      const now = Date.now();
+      snapshotRef.current = next;
+      saveDemoStore(next);
+      localUpdatedAtRef.current = now;
+      writeLocalUpdatedAt(now);
+      scheduleCloudPush(next, now);
+    },
+    [scheduleCloudPush]
+  );
 
   const getTripById = useCallback(
     (id: string) => trips.find((t) => t.id === id),
@@ -977,15 +1383,9 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       customPhrases: Array.isArray(parsed.customPhrases) ? parsed.customPhrases : [],
     };
 
-    setTrips(nextPayload.trips);
-    setFlights(nextPayload.flights);
-    setStays(nextPayload.stays);
-    setPlaces(nextPayload.places);
-    setLists(nextPayload.lists);
-    setListItems(nextPayload.listItems);
-    setCustomPhrases(nextPayload.customPhrases);
-    snapshotRef.current = nextPayload;
-    saveDemoStore(nextPayload);
+    const now = Date.now();
+    applyStorePayload(nextPayload, now);
+    scheduleCloudPush(nextPayload, now);
 
     return {
       tripsCount: nextPayload.trips.length,
@@ -993,20 +1393,14 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       staysCount: nextPayload.stays.length,
       placesCount: nextPayload.places.length,
     };
-  }, []);
+  }, [applyStorePayload, scheduleCloudPush]);
 
   const resetDemoData = useCallback(() => {
     const seeded = createSeedData();
-    setTrips(seeded.trips);
-    setFlights(seeded.flights);
-    setStays(seeded.stays);
-    setPlaces(seeded.places);
-    setLists(seeded.lists);
-    setListItems(seeded.listItems);
-    setCustomPhrases(seeded.customPhrases);
-    snapshotRef.current = seeded;
-    saveDemoStore(seeded);
-  }, []);
+    const now = Date.now();
+    applyStorePayload(seeded, now);
+    scheduleCloudPush(seeded, now);
+  }, [applyStorePayload, scheduleCloudPush]);
 
   const value = useMemo<TrekContextValue>(
     () => ({
@@ -1054,6 +1448,13 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       exportDataJson,
       importDataJson,
       resetDemoData,
+      syncConfigured,
+      syncCode,
+      syncStatus,
+      lastSyncedAt,
+      enableCloudSync,
+      disableCloudSync,
+      syncNow,
     }),
     [
       trips,
@@ -1100,6 +1501,13 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       exportDataJson,
       importDataJson,
       resetDemoData,
+      syncConfigured,
+      syncCode,
+      syncStatus,
+      lastSyncedAt,
+      enableCloudSync,
+      disableCloudSync,
+      syncNow,
     ]
   );
 
