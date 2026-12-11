@@ -13,12 +13,14 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  Eye,
   Loader2,
   LocateFixed,
   MapPin,
   Navigation,
   Plus,
   RefreshCw,
+  Star,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -45,6 +47,7 @@ import {
   GOOGLE_MAPS_MAP_ID,
   isGoogleMapsConfigured,
 } from "./google-maps-provider";
+import { GoogleNearbyFetcher } from "./google-nearby-fetcher";
 import { LeafletMapCanvas } from "./leaflet-map-canvas";
 import { useTheme } from "./theme-provider";
 import { Badge } from "./ui/badge";
@@ -136,11 +139,18 @@ function MapViewportController({
 
     if (selectedPin && selectedPin.data.lat != null && selectedPin.data.lng != null) {
       map.panTo({ lat: selectedPin.data.lat, lng: selectedPin.data.lng });
+      const targetZoom = selectedPin.kind === "stay" ? 17 : 16;
+      if ((map.getZoom() ?? 13) < targetZoom) {
+        map.setZoom(targetZoom);
+      }
       return;
     }
 
     if (selectedNearby) {
       map.panTo({ lat: selectedNearby.lat, lng: selectedNearby.lng });
+      if ((map.getZoom() ?? 13) < 16) {
+        map.setZoom(16);
+      }
       return;
     }
 
@@ -408,8 +418,12 @@ export function TripMap({
     return { lat: 38.7223, lng: -9.1393 };
   }, [filteredPins, trip.center_lat, trip.center_lng]);
 
-  // Fetch nearby POIs when Explore Nearby categories or searchAnchor change
+  const useGoogleEngine = isGoogleMapsConfigured && !useFreeMap;
+
+  // Fetch nearby POIs via OSM fallback only when not using Google Maps Places Nearby
   useEffect(() => {
+    if (useGoogleEngine) return;
+
     if (nearbyCategories.length === 0) {
       setNearbyPois([]);
       setSelectedNearby(null);
@@ -443,7 +457,7 @@ export function TripMap({
     return () => {
       cancelled = true;
     };
-  }, [mapCenter, nearbyCategories, searchAnchor]);
+  }, [mapCenter, nearbyCategories, searchAnchor, useGoogleEngine]);
 
   const selectedPin = useMemo(
     () => filteredPins.find((p) => getPinId(p) === selectedPinId) ?? null,
@@ -766,13 +780,23 @@ export function TripMap({
       )}
 
       {/* Street Map Viewport */}
+      {useGoogleEngine && (
+        <GoogleNearbyFetcher
+          center={searchAnchor ?? mapCenter}
+          categories={nearbyCategories}
+          onResults={setNearbyPois}
+          onLoadingChange={setNearbyLoading}
+          onError={(msg) => toast.error(msg)}
+        />
+      )}
+
       <div
         className={cn(
           "relative overflow-hidden rounded-2xl border border-[var(--trek-border)]",
           compact ? "h-[360px]" : "h-[360px] sm:h-[420px]"
         )}
       >
-        {isGoogleMapsConfigured && !useFreeMap ? (
+        {useGoogleEngine ? (
           <LiveGoogleMapCanvas
             center={mapCenter}
             pins={filteredPins}
@@ -884,6 +908,19 @@ export function TripMap({
                 </a>
               </Button>
 
+              {selectedPin.data.lat != null && selectedPin.data.lng != null && (
+                <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
+                  <a
+                    href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${selectedPin.data.lat},${selectedPin.data.lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Street View
+                  </a>
+                </Button>
+              )}
+
               {selectedPin.kind === "place" && (
                 <Button
                   variant="outline"
@@ -925,8 +962,17 @@ export function TripMap({
                     {selectedNearby.category}
                   </span>
                   <Badge variant="subtle" className="text-[10px]">
-                    Nearby Discovery
+                    {selectedNearby.source === "google" ? "Google Maps" : "Nearby"}
                   </Badge>
+                  {selectedNearby.rating != null && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                      <Star className="h-3 w-3 fill-current" />
+                      {selectedNearby.rating.toFixed(1)}
+                      {selectedNearby.userRatingCount != null
+                        ? ` (${selectedNearby.userRatingCount})`
+                        : ""}
+                    </span>
+                  )}
                   {distanceText && (
                     <span className="font-mono text-[11px] text-[var(--trek-muted)]">
                       {distanceText}
@@ -986,6 +1032,22 @@ export function TripMap({
                 >
                   <Navigation className="h-3.5 w-3.5" />
                   Directions
+                </a>
+              </Button>
+
+              <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
+                <a
+                  href={
+                    selectedNearby.googleMapsUrl ||
+                    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      selectedNearby.name
+                    )}%20${selectedNearby.lat},${selectedNearby.lng}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Google Maps
+                  <ExternalLink className="h-3 w-3" />
                 </a>
               </Button>
 
@@ -1059,38 +1121,58 @@ export function TripMap({
 
             {visibleNearbyPois.map((poi) => {
               const isSelected = selectedNearby?.id === poi.id;
+              const mapsLink =
+                poi.googleMapsUrl ||
+                `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  poi.name
+                )}%20${poi.lat},${poi.lng}`;
               return (
-                <button
+                <div
                   key={poi.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedPinId(null);
-                    setSelectedNearby(poi);
-                  }}
                   className={cn(
-                    "w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-[border-color,background-color] cursor-pointer",
+                    "w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-[border-color,background-color]",
                     isSelected
                       ? "border-[var(--trek-accent)] bg-[var(--trek-surface-subtle)]"
                       : "border-[var(--trek-border)] bg-[var(--trek-bg)] hover:border-[var(--trek-accent)]/50"
                   )}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPinId(null);
+                      setSelectedNearby(poi);
+                    }}
+                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                  >
                     <span
                       className="h-2.5 w-2.5 rounded-full shrink-0 bg-white"
                       style={{ border: `2.5px solid ${poi.color}` }}
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-medium truncate">{poi.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium truncate">{poi.name}</span>
+                        {poi.rating != null && (
+                          <span className="inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                            ★ {poi.rating.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-[var(--trek-muted)] truncate">
-                        Nearby {poi.category}
+                        {poi.category}
                         {poi.address ? ` · ${poi.address}` : ""}
                       </div>
                     </div>
-                  </div>
-                  <Badge variant="subtle" className="text-[10px] shrink-0">
-                    Nearby
-                  </Badge>
-                </button>
+                  </button>
+                  <a
+                    href={mapsLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open in Google Maps"
+                    className="rounded-lg p-1.5 text-[var(--trek-muted)] hover:bg-[var(--trek-surface-subtle)] hover:text-[var(--trek-text)] shrink-0"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               );
             })}
           </div>

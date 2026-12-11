@@ -35,6 +35,10 @@ export interface NearbyPoi {
   address: string | null;
   opening_hours: string | null;
   url: string | null;
+  rating?: number | null;
+  userRatingCount?: number | null;
+  googleMapsUrl?: string | null;
+  source?: "google" | "osm";
 }
 
 const nearbyCache = new Map<string, NearbyPoi[]>();

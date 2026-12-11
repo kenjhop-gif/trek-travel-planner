@@ -236,7 +236,7 @@ export function LeafletMapCanvas({
     });
   }, [mapReady, nearbyPois, selectedNearbyId]);
 
-  // Pan smoothly to selected saved pin or nearby POI
+  // Pan and zoom to street level when selecting a hotel, place, or nearby POI
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -244,7 +244,9 @@ export function LeafletMapCanvas({
     if (selectedPinId) {
       const target = pins.find((p) => getPinId(p) === selectedPinId);
       if (target && target.data.lat != null && target.data.lng != null) {
-        map.panTo([target.data.lat, target.data.lng], { animate: true });
+        const targetZoom = target.kind === "stay" ? 17 : 16;
+        const nextZoom = Math.max(map.getZoom(), targetZoom);
+        map.setView([target.data.lat, target.data.lng], nextZoom, { animate: true });
         return;
       }
     }
@@ -252,7 +254,8 @@ export function LeafletMapCanvas({
     if (selectedNearbyId) {
       const poi = nearbyPois.find((p) => p.id === selectedNearbyId);
       if (poi) {
-        map.panTo([poi.lat, poi.lng], { animate: true });
+        const nextZoom = Math.max(map.getZoom(), 16);
+        map.setView([poi.lat, poi.lng], nextZoom, { animate: true });
       }
     }
   }, [mapReady, nearbyPois, pins, selectedNearbyId, selectedPinId]);
