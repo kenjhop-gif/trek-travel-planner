@@ -58,6 +58,7 @@ export function LeafletMapCanvas({
   const savedLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
   const nearbyLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
   const hasFittedRef = useRef(false);
+  const lastFittedPinsKeyRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   const onSelectPinRef = useRef(onSelectPin);
@@ -119,6 +120,7 @@ export function LeafletMapCanvas({
       savedLayerRef.current = null;
       nearbyLayerRef.current = null;
       hasFittedRef.current = false;
+      lastFittedPinsKeyRef.current = null;
       setMapReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -181,8 +183,14 @@ export function LeafletMapCanvas({
       marker.addTo(layer);
     });
 
-    // Fit map bounds once or when pins change and nothing is selected
-    if (!selectedPinId && !selectedNearbyId) {
+    // Fit map bounds only when the pin set actually changes (never when closing a popup)
+    const pinsKey =
+      withCoords.length > 0
+        ? withCoords.map((p) => `${getPinId(p)}:${p.data.lat},${p.data.lng}`).join("|")
+        : `fallback:${center.lat},${center.lng}`;
+
+    if (!selectedPinId && !selectedNearbyId && pinsKey !== lastFittedPinsKeyRef.current) {
+      lastFittedPinsKeyRef.current = pinsKey;
       if (withCoords.length > 1) {
         const bounds = L.latLngBounds(
           withCoords.map((p) => [p.data.lat!, p.data.lng!] as [number, number])

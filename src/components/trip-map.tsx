@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AdvancedMarker,
   InfoWindow,
@@ -135,7 +135,9 @@ function MapViewportController({
   fallbackCenter: { lat: number; lng: number };
 }) {
   const map = useMap();
+  const lastFittedPinsKeyRef = useRef<string | null>(null);
 
+  // Pan and zoom in when a pin or nearby spot is selected
   useEffect(() => {
     if (!map) return;
 
@@ -153,12 +155,25 @@ function MapViewportController({
       if ((map.getZoom() ?? 13) < 16) {
         map.setZoom(16);
       }
-      return;
     }
+  }, [map, selectedNearby, selectedPin]);
 
+  // Fit bounds only when the filtered pin set actually changes (not when closing a popup)
+  useEffect(() => {
+    if (!map) return;
     const withCoords = pins.filter(
       (p) => p.data.lat != null && p.data.lng != null
     );
+    const pinsKey =
+      withCoords.length > 0
+        ? withCoords.map((p) => `${getPinId(p)}:${p.data.lat},${p.data.lng}`).join("|")
+        : `fallback:${fallbackCenter.lat},${fallbackCenter.lng}`;
+
+    if (pinsKey === lastFittedPinsKeyRef.current) return;
+    lastFittedPinsKeyRef.current = pinsKey;
+
+    if (selectedPin || selectedNearby) return;
+
     if (withCoords.length === 0) {
       map.panTo(fallbackCenter);
       return;
