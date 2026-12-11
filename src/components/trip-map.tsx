@@ -334,6 +334,7 @@ export function TripMap({
   const [internalDayFilter, setInternalDayFilter] = useState<string>("all");
   const [internalPinId, setInternalPinId] = useState<string | null>(null);
   const [locatingMissing, setLocatingMissing] = useState(false);
+  const [useFreeMap, setUseFreeMap] = useState(!isGoogleMapsConfigured);
 
   // Explore Nearby state
   const [nearbyCategories, setNearbyCategories] = useState<NearbyCategory[]>([]);
@@ -598,19 +599,30 @@ export function TripMap({
           </p>
         </div>
 
-        <Select
-          aria-label="Filter map by day"
-          value={dayFilter}
-          onChange={(e) => setDayFilter(e.target.value)}
-          className="h-8 w-auto min-w-[130px] text-xs px-2.5"
-        >
-          <option value="all">All Days</option>
-          {days.map((d) => (
-            <option key={d.dateStr} value={d.dateStr}>
-              {d.label} ({d.shortDate})
-            </option>
-          ))}
-        </Select>
+        <div className="flex items-center gap-1.5">
+          {isGoogleMapsConfigured && (
+            <button
+              type="button"
+              onClick={() => setUseFreeMap((prev) => !prev)}
+              className="rounded-lg border border-[var(--trek-border)] bg-[var(--trek-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--trek-muted)] hover:text-[var(--trek-text)] cursor-pointer"
+            >
+              {useFreeMap ? "Use Google" : "Free Map"}
+            </button>
+          )}
+          <Select
+            aria-label="Filter map by day"
+            value={dayFilter}
+            onChange={(e) => setDayFilter(e.target.value)}
+            className="h-8 w-auto min-w-[130px] text-xs px-2.5"
+          >
+            <option value="all">All Days</option>
+            {days.map((d) => (
+              <option key={d.dateStr} value={d.dateStr}>
+                {d.label} ({d.shortDate})
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
 
       {/* Saved Pins Filter Pills */}
@@ -760,7 +772,7 @@ export function TripMap({
           compact ? "h-[360px]" : "h-[360px] sm:h-[420px]"
         )}
       >
-        {isGoogleMapsConfigured ? (
+        {isGoogleMapsConfigured && !useFreeMap ? (
           <LiveGoogleMapCanvas
             center={mapCenter}
             pins={filteredPins}

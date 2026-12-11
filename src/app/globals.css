@@ -147,6 +147,10 @@ h3,
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
 }
 
+.trek-leaflet-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

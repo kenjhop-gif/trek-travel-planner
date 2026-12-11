@@ -36,12 +36,9 @@ function escapeAttr(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
-const LIGHT_TILE_URL =
-  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-const DARK_TILE_URL =
-  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTR =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 export function LeafletMapCanvas({
   center,
@@ -90,9 +87,8 @@ export function LeafletMapCanvas({
         attributionControl: true,
       });
 
-      const tileLayer = L.tileLayer(isDark ? DARK_TILE_URL : LIGHT_TILE_URL, {
+      const tileLayer = L.tileLayer(OSM_TILE_URL, {
         attribution: TILE_ATTR,
-        subdomains: "abcd",
         maxZoom: 19,
       }).addTo(map);
 
@@ -130,18 +126,13 @@ export function LeafletMapCanvas({
 
   // Switch light / dark street tiles live when theme changes
   useEffect(() => {
-    const map = mapRef.current;
-    const L = leafletRef.current;
-    if (!map || !L) return;
-
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
+    const el = containerRef.current;
+    if (!el) return;
+    if (isDark) {
+      el.classList.add("trek-leaflet-dark");
+    } else {
+      el.classList.remove("trek-leaflet-dark");
     }
-    tileLayerRef.current = L.tileLayer(isDark ? DARK_TILE_URL : LIGHT_TILE_URL, {
-      attribution: TILE_ATTR,
-      subdomains: "abcd",
-      maxZoom: 19,
-    }).addTo(map);
   }, [isDark, mapReady]);
 
   // Render saved stays & places markers
@@ -266,5 +257,10 @@ export function LeafletMapCanvas({
     }
   }, [mapReady, nearbyPois, pins, selectedNearbyId, selectedPinId]);
 
-  return <div ref={containerRef} className="relative z-0 h-full w-full" />;
+  return (
+    <div
+      ref={containerRef}
+      className={`relative z-0 h-full w-full ${isDark ? "trek-leaflet-dark" : ""}`}
+    />
+  );
 }
