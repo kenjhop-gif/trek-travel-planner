@@ -12,10 +12,12 @@ import {
   Check,
   Clock,
   ExternalLink,
+  LocateFixed,
   MapPin,
   Navigation,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useTrek } from "@/lib/store";
 import { MapPinItem, Place, PlaceCategory, Stay, Trip } from "@/lib/types";
 import {
@@ -23,6 +25,7 @@ import {
   cn,
   extractLocalDateStr,
   formatDistanceFromStay,
+  geocodeAddress,
   getGoogleMapsDirectionsUrl,
   getTripDayList,
   PLACE_CATEGORY_META,
@@ -366,12 +369,13 @@ export function TripMap({
   compact = false,
 }: TripMapProps) {
   const { isDark } = useTheme();
-  const { togglePlaceVisited } = useTrek();
+  const { togglePlaceVisited, updatePlace, updateStay } = useTrek();
 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<PlaceCategory | "all">("all");
   const [internalDayFilter, setInternalDayFilter] = useState<string>("all");
   const [internalPinId, setInternalPinId] = useState<string | null>(null);
+  const [locatingMissing, setLocatingMissing] = useState(false);
 
   const dayFilter = controlledDayFilter ?? internalDayFilter;
   const setDayFilter = onDayFilterChange ?? setInternalDayFilter;
@@ -464,6 +468,45 @@ export function TripMap({
     return formatDistanceFromStay(km);
   }, [primaryStay, selectedPin]);
 
+  const unpinnedPins = useMemo(
+    () =>
+      filteredPins.filter(
+        (p) => p.data.lat == null || p.data.lng == null
+      ),
+    [filteredPins]
+  );
+
+  const pinnedPinsCount = filteredPins.length - unpinnedPins.length;
+
+  async function handleLocateUnpinned() {
+    if (unpinnedPins.length === 0 || locatingMissing) return;
+    setLocatingMissing(true);
+    let located = 0;
+    try {
+      for (const item of unpinnedPins) {
+        const query = item.data.address
+          ? item.data.address
+          : `${item.data.name}, ${trip.destination}`;
+        const geo = await geocodeAddress(query);
+        if (geo) {
+          if (item.kind === "stay") {
+            await updateStay(item.data.id, { lat: geo.lat, lng: geo.lng });
+          } else {
+            await updatePlace(item.data.id, { lat: geo.lat, lng: geo.lng });
+          }
+          located += 1;
+        }
+      }
+      if (located > 0) {
+        toast.success(`Pinned ${located} ${located === 1 ? "location" : "locations"} on the map`);
+      } else {
+        toast.error("Could not find coordinates automatically — add an address or lat/lng");
+      }
+    } finally {
+      setLocatingMissing(false);
+    }
+  }
+
   function handleScopeChange(next: ScopeFilter) {
     setScope(next);
     if (next === "stays") setCategoryFilter("all");
@@ -478,7 +521,8 @@ export function TripMap({
             Trip Map
           </h3>
           <p className="text-xs text-[var(--trek-muted)]">
-            {filteredPins.length} {filteredPins.length === 1 ? "pin" : "pins"} shown
+            {pinnedPinsCount} pinned
+            {unpinnedPins.length > 0 ? ` · ${unpinnedPins.length} awaiting coordinates` : ""}
           </p>
         </div>
 
@@ -555,6 +599,26 @@ export function TripMap({
             );
           })}
       </div>
+
+      {unpinnedPins.length > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--trek-border)] bg-[var(--trek-surface-subtle)] px-3 py-2">
+          <span className="text-xs text-[var(--trek-muted)]">
+            {unpinnedPins.length}{" "}
+            {unpinnedPins.length === 1 ? "location lacks" : "locations lack"} coordinates
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleLocateUnpinned}
+            disabled={locatingMissing}
+            className="h-7 text-xs"
+          >
+            <LocateFixed className="h-3.5 w-3.5" />
+            {locatingMissing ? "Locating..." : "Locate on Map"}
+          </Button>
+        </div>
+      )}
 
       {/* Map Viewport */}
       <div
@@ -682,6 +746,56 @@ export function TripMap({
           </div>
         )}
       </div>
+
+      {/* Interactive Locations Directory (shows all matching stays & places) */}
+      {filteredPins.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <div className="text-xs font-medium text-[var(--trek-muted)]">
+            Locations ({filteredPins.length})
+          </div>
+          <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+            {filteredPins.map((item) => {
+              const id = getPinId(item);
+              const isSelected = id === selectedPinId;
+              const hasCoords = item.data.lat != null && item.data.lng != null;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSelectedPinId(id)}
+                  className={cn(
+                    "w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-[border-color,background-color] cursor-pointer",
+                    isSelected
+                      ? "border-[var(--trek-accent)] bg-[var(--trek-surface-subtle)]"
+                      : "border-[var(--trek-border)] bg-[var(--trek-bg)] hover:border-[var(--trek-accent)]/50"
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: getPinColor(item) }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium truncate">
+                        {item.data.name}
+                      </div>
+                      <div className="text-[11px] text-[var(--trek-muted)] truncate">
+                        {item.kind === "stay" ? "Stay" : item.data.category}
+                        {item.data.address ? ` · ${item.data.address}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  {!hasCoords && (
+                    <Badge variant="subtle" className="text-[10px] shrink-0">
+                      Unpinned
+                    </Badge>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

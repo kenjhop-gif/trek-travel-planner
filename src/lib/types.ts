@@ -57,6 +57,8 @@ export interface Flight {
   arrival_airport: string;
   departure_time: string; // ISO string
   arrival_time: string; // ISO string
+  departure_timezone?: string | null;
+  arrival_timezone?: string | null;
   terminal: string | null;
   gate: string | null;
   seat: string | null;
@@ -148,6 +150,8 @@ export interface FlightInput {
   arrival_airport: string;
   departure_time: string;
   arrival_time: string;
+  departure_timezone?: string | null;
+  arrival_timezone?: string | null;
   terminal?: string | null;
   gate?: string | null;
   seat?: string | null;

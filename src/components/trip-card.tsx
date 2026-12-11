@@ -134,7 +134,19 @@ export function TripCard({ trip, onEdit }: TripCardProps) {
               <Link href={`/trips/${trip.id}`}>Open</Link>
             </Button>
 
-            <DropdownMenu>
+            {isArchived && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`Delete ${trip.title}`}
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="h-8 w-8 text-red-600 hover:text-red-600"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
+
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -146,11 +158,11 @@ export function TripCard({ trip, onEdit }: TripCardProps) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => onEdit(trip)}>
+                <DropdownMenuItem onSelect={() => onEdit(trip)}>
                   <Pencil className="h-4 w-4 text-[var(--trek-muted)]" />
                   Edit Trip
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleArchiveToggle}>
+                <DropdownMenuItem onSelect={handleArchiveToggle}>
                   {isArchived ? (
                     <>
                       <ArchiveRestore className="h-4 w-4 text-[var(--trek-muted)]" />
@@ -165,7 +177,9 @@ export function TripCard({ trip, onEdit }: TripCardProps) {
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onClick={() => setConfirmDeleteOpen(true)}
+                  onSelect={() => {
+                    window.setTimeout(() => setConfirmDeleteOpen(true), 0);
+                  }}
                   className="text-red-600 focus:text-red-600"
                 >
                   <Trash2 className="h-4 w-4" />

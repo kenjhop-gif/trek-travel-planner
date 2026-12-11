@@ -15,14 +15,18 @@ import {
   Star,
 } from "lucide-react";
 import { toast } from "sonner";
+import { lookupAirportTimezone } from "@/lib/airports";
 import { useTrek } from "@/lib/store";
 import { Flight, Place, Stay, Trip } from "@/lib/types";
 import {
   calculateFlightDuration,
   cn,
+  extractDateStrInZone,
   extractLocalDateStr,
   formatTime,
+  formatTimeInZone,
   getGoogleMapsDirectionsUrl,
+  getTimezoneShortName,
   getTripDayList,
   PLACE_CATEGORY_META,
 } from "@/lib/utils";
@@ -95,7 +99,9 @@ export function ItineraryTab({
     const events: TimelineEvent[] = [];
 
     flights.forEach((flight) => {
-      if (extractLocalDateStr(flight.departure_time) === dateStr) {
+      const depTz =
+        flight.departure_timezone || lookupAirportTimezone(flight.departure_airport);
+      if (extractDateStrInZone(flight.departure_time, depTz) === dateStr) {
         events.push({
           id: `flt-${flight.id}`,
           sortTime: new Date(flight.departure_time).getTime(),
@@ -266,6 +272,9 @@ export function ItineraryTab({
                   {events.map((event) => {
                     if (event.kind === "flight") {
                       const f = event.flight;
+                      const depTz =
+                        f.departure_timezone || lookupAirportTimezone(f.departure_airport);
+                      const depTzLabel = getTimezoneShortName(f.departure_time, depTz);
                       return (
                         <div
                           key={event.id}
@@ -276,7 +285,8 @@ export function ItineraryTab({
                             <div className="flex items-center gap-2">
                               <Plane className="h-4 w-4 text-[var(--trek-accent)]" />
                               <span className="font-mono text-sm font-semibold">
-                                {formatTime(f.departure_time)}
+                                {formatTimeInZone(f.departure_time, depTz)}
+                                {depTzLabel ? ` ${depTzLabel}` : ""}
                               </span>
                               <span className="font-mono text-sm font-semibold">
                                 {f.departure_airport} → {f.arrival_airport}

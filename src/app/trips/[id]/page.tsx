@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BedDouble,
@@ -17,8 +17,10 @@ import {
   Navigation,
   Pencil,
   Plane,
+  Trash2,
   Wrench,
 } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { CopyButton } from "@/components/copy-button";
 import { FlightsTab } from "@/components/flights-tab";
@@ -32,6 +34,15 @@ import { TripMap } from "@/components/trip-map";
 import { WeatherCard, WeatherConditionIcon } from "@/components/weather-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { lookupAirportTimezone } from "@/lib/airports";
 import { COVER_PHOTO_PRESETS } from "@/lib/seed-data";
 import { useTrek } from "@/lib/store";
 import { useExchangeRate } from "@/lib/use-exchange-rate";
@@ -42,9 +53,10 @@ import {
   cn,
   formatDateRange,
   formatLocalClock,
-  formatShortDate,
-  formatTime,
+  formatShortDateInZone,
+  formatTimeInZone,
   getGoogleMapsDirectionsUrl,
+  getTimezoneShortName,
   getTripCountdown,
   getTripDaysCount,
 } from "@/lib/utils";
@@ -73,12 +85,14 @@ const MOBILE_BOTTOM_TABS: {
 
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const tripId = params?.id ?? "";
   const {
     getTripById,
     getFlightsForTrip,
     getStaysForTrip,
     getPlacesForTrip,
+    deleteTrip,
     isLoading,
   } = useTrek();
 
@@ -110,6 +124,7 @@ export default function TripDetailPage() {
 
   const [activeTab, setActiveTab] = useState<TripTab>("overview");
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [mapDayFilter, setMapDayFilter] = useState<string>("all");
   const [clock, setClock] = useState<{ time: string; date: string } | null>(null);
@@ -213,10 +228,21 @@ export default function TripDetailPage() {
         </div>
       }
       headerRight={
-        <Button variant="outline" size="sm" onClick={() => setEditModalOpen(true)}>
-          <Pencil className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Edit Trip</span>
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setEditModalOpen(true)}>
+            <Pencil className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Edit Trip</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setDeleteConfirmOpen(true)}
+            aria-label="Delete trip"
+            className="h-9 w-9 text-red-600 hover:text-red-600"
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
       }
       rightPanel={
         showRightMapPanel ? (
@@ -397,12 +423,25 @@ export default function TripDetailPage() {
                       {nextFlight.departure_airport} → {nextFlight.arrival_airport}
                     </div>
                     <div className="font-mono text-sm text-[var(--trek-muted)]">
-                      {formatTime(nextFlight.departure_time)}
+                      {formatTimeInZone(
+                        nextFlight.departure_time,
+                        nextFlight.departure_timezone ||
+                          lookupAirportTimezone(nextFlight.departure_airport)
+                      )}{" "}
+                      {getTimezoneShortName(
+                        nextFlight.departure_time,
+                        nextFlight.departure_timezone ||
+                          lookupAirportTimezone(nextFlight.departure_airport)
+                      )}
                     </div>
                   </div>
                   <div className="text-xs text-[var(--trek-muted)]">
                     {nextFlight.airline} {nextFlight.flight_number} ·{" "}
-                    {formatShortDate(nextFlight.departure_time)}
+                    {formatShortDateInZone(
+                      nextFlight.departure_time,
+                      nextFlight.departure_timezone ||
+                        lookupAirportTimezone(nextFlight.departure_airport)
+                    )}
                   </div>
                   {nextFlight.confirmation_code && (
                     <CopyButton
@@ -614,6 +653,34 @@ export default function TripDetailPage() {
         onOpenChange={setEditModalOpen}
         editingTrip={trip}
       />
+
+      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete this trip?</DialogTitle>
+            <DialogDescription>
+              This permanently removes <strong>{trip.title}</strong> along with its flights,
+              stays, places, and checklists.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                await deleteTrip(trip.id);
+                setDeleteConfirmOpen(false);
+                toast.success(`Deleted "${trip.title}"`);
+                router.push("/");
+              }}
+            >
+              Delete Trip
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

@@ -109,18 +109,31 @@ function loadDemoStore(): StorePayload {
           !Array.isArray(parsed.listItems) ||
           !Array.isArray(parsed.customPhrases);
 
+        const baseLists = Array.isArray(parsed.lists) ? parsed.lists : seeded.lists;
+        const baseItems = Array.isArray(parsed.listItems) ? parsed.listItems : seeded.listItems;
+
+        // Merge any new built-in reusable templates (tpl-*) without overwriting user data
+        const existingListIds = new Set(baseLists.map((l) => l.id));
+        const missingTemplates = seeded.lists.filter(
+          (l) => l.is_template && !existingListIds.has(l.id)
+        );
+        const missingTemplateIds = new Set(missingTemplates.map((t) => t.id));
+        const missingTemplateItems = seeded.listItems.filter((it) =>
+          missingTemplateIds.has(it.list_id)
+        );
+
         const normalized: StorePayload = {
           trips: parsed.trips,
           flights: parsed.flights,
           stays: parsed.stays,
           places: Array.isArray(parsed.places) ? parsed.places : seeded.places,
-          lists: Array.isArray(parsed.lists) ? parsed.lists : seeded.lists,
-          listItems: Array.isArray(parsed.listItems) ? parsed.listItems : seeded.listItems,
+          lists: [...baseLists, ...missingTemplates],
+          listItems: [...baseItems, ...missingTemplateItems],
           customPhrases: Array.isArray(parsed.customPhrases)
             ? parsed.customPhrases
             : seeded.customPhrases,
         };
-        if (needsUpgrade) {
+        if (needsUpgrade || missingTemplates.length > 0) {
           window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(normalized));
         }
         return normalized;
@@ -450,6 +463,8 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
         arrival_airport: input.arrival_airport.toUpperCase(),
         departure_time: input.departure_time,
         arrival_time: input.arrival_time,
+        departure_timezone: input.departure_timezone ?? null,
+        arrival_timezone: input.arrival_timezone ?? null,
         terminal: input.terminal ?? null,
         gate: input.gate ?? null,
         seat: input.seat ?? null,

@@ -1,5 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import {
+  DM_Sans,
+  Fraunces,
+  Inter,
+  JetBrains_Mono,
+  Lora,
+  Playfair_Display,
+  Plus_Jakarta_Sans,
+  Source_Sans_3,
+  Space_Grotesk,
+} from "next/font/google";
 import { Toaster } from "sonner";
 import { TrekMapsProvider } from "@/components/google-maps-provider";
 import { PwaRegister } from "@/components/pwa-register";
@@ -22,6 +32,42 @@ const plusJakarta = Plus_Jakarta_Sans({
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
   variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
+const playfair = Playfair_Display({
+  subsets: ["latin"],
+  variable: "--font-playfair",
+  display: "swap",
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  variable: "--font-space-grotesk",
+  display: "swap",
+});
+
+const dmSans = DM_Sans({
+  subsets: ["latin"],
+  variable: "--font-dm-sans",
+  display: "swap",
+});
+
+const lora = Lora({
+  subsets: ["latin"],
+  variable: "--font-lora",
+  display: "swap",
+});
+
+const sourceSans = Source_Sans_3({
+  subsets: ["latin"],
+  variable: "--font-source-sans",
   display: "swap",
 });
 
@@ -53,8 +99,13 @@ const themeInitScript = `
     var valid = ['polarsteps-classic','alpine-pine','amalfi-coast','desert-terracotta','midnight-atlas'];
     var t = valid.indexOf(saved) !== -1 ? saved : 'polarsteps-classic';
     document.documentElement.setAttribute('data-theme', t);
+    var savedFont = localStorage.getItem('trek-font-pack');
+    var validFonts = ['editorial-serif','classic-magazine','modern-geometric','warm-humanist'];
+    var f = validFonts.indexOf(savedFont) !== -1 ? savedFont : 'editorial-serif';
+    document.documentElement.setAttribute('data-font-pack', f);
   } catch (e) {
     document.documentElement.setAttribute('data-theme', 'polarsteps-classic');
+    document.documentElement.setAttribute('data-font-pack', 'editorial-serif');
   }
 })();
 `;
@@ -68,8 +119,9 @@ export default function RootLayout({
     <html
       lang="en"
       data-theme="polarsteps-classic"
+      data-font-pack="editorial-serif"
       suppressHydrationWarning
-      className={`${fraunces.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      className={`${fraunces.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} ${playfair.variable} ${inter.variable} ${spaceGrotesk.variable} ${dmSans.variable} ${lora.variable} ${sourceSans.variable}`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

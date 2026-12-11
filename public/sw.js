@@ -29,7 +29,8 @@ self.addEventListener("fetch", (event) => {
   // Network-first for navigation & API requests so fresh data is preferred with offline cache fallback
   if (
     request.mode === "navigate" ||
-    url.hostname.includes("frankfurter.app") ||
+    url.hostname.includes("frankfurter") ||
+    url.hostname.includes("er-api.com") ||
     url.hostname.includes("open-meteo.com")
   ) {
     event.respondWith(

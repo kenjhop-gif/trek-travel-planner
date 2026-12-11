@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { COVER_PHOTO_PRESETS } from "@/lib/seed-data";
 import { useTrek } from "@/lib/store";
 import { Trip, TripInput } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, geocodeAddress } from "@/lib/utils";
 import { PlacesAutocompleteInput } from "./places-autocomplete-input";
 import { Button } from "./ui/button";
 import {
@@ -131,11 +131,23 @@ export function TripFormModal({
 
     setSubmitting(true);
     try {
+      let finalLat = centerLat;
+      let finalLng = centerLng;
+      const destChanged =
+        editingTrip && editingTrip.destination.trim() !== destination.trim();
+      if (finalLat == null || finalLng == null || destChanged) {
+        const geo = await geocodeAddress(destination.trim());
+        if (geo) {
+          finalLat = geo.lat;
+          finalLng = geo.lng;
+        }
+      }
+
       const payload: TripInput = {
         title: title.trim(),
         destination: destination.trim(),
-        center_lat: centerLat,
-        center_lng: centerLng,
+        center_lat: finalLat,
+        center_lng: finalLng,
         start_date: startDate,
         end_date: endDate,
         home_currency: homeCurrency,
@@ -292,7 +304,7 @@ export function TripFormModal({
               value={coverImage}
               onChange={(e) => setCoverImage(e.target.value)}
             />
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 max-h-44 overflow-y-auto pr-1">
               {COVER_PHOTO_PRESETS.map((preset) => {
                 const selected = coverImage === preset.url;
                 return (
@@ -302,10 +314,10 @@ export function TripFormModal({
                     onClick={() => setCoverImage(preset.url)}
                     title={preset.label}
                     className={cn(
-                      "group relative h-12 overflow-hidden rounded-lg border-2 transition-[border-color,transform] cursor-pointer",
+                      "group relative h-16 overflow-hidden rounded-xl border-2 text-left transition-[border-color,transform] cursor-pointer",
                       selected
-                        ? "border-[var(--trek-accent)] scale-[1.02]"
-                        : "border-transparent opacity-80 hover:opacity-100"
+                        ? "border-[var(--trek-accent)] scale-[1.01]"
+                        : "border-transparent opacity-85 hover:opacity-100"
                     )}
                   >
                     <img
@@ -313,6 +325,9 @@ export function TripFormModal({
                       alt={preset.label}
                       className="h-full w-full object-cover"
                     />
+                    <div className="absolute inset-x-0 bottom-0 bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white truncate">
+                      {preset.label}
+                    </div>
                   </button>
                 );
               })}

@@ -1,10 +1,16 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Clock } from "lucide-react";
 import { toast } from "sonner";
+import { COMMON_TIMEZONES, lookupAirportTimezone } from "@/lib/airports";
 import { useTrek } from "@/lib/store";
 import { Flight, FlightInput, TransitType } from "@/lib/types";
-import { fromDateTimeLocalValue, toDateTimeLocalValue } from "@/lib/utils";
+import {
+  calculateFlightDuration,
+  toDateTimeLocalInZone,
+  zonedDateTimeToUtcIso,
+} from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -31,6 +37,14 @@ const TRANSIT_TYPES: { value: TransitType; label: string }[] = [
   { value: "transfer", label: "Airport / Ground Transfer" },
 ];
 
+function getBrowserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
 export function FlightFormModal({
   open,
   onOpenChange,
@@ -38,7 +52,8 @@ export function FlightFormModal({
   defaultDate,
   editingFlight,
 }: FlightFormModalProps) {
-  const { createFlight, updateFlight } = useTrek();
+  const { createFlight, updateFlight, getTripById } = useTrek();
+  const trip = getTripById(tripId);
   const [submitting, setSubmitting] = useState(false);
 
   const [type, setType] = useState<TransitType>("flight");
@@ -48,6 +63,10 @@ export function FlightFormModal({
   const [arrivalAirport, setArrivalAirport] = useState("");
   const [departureTime, setDepartureTime] = useState("");
   const [arrivalTime, setArrivalTime] = useState("");
+  const [departureTimezone, setDepartureTimezone] = useState("America/Toronto");
+  const [arrivalTimezone, setArrivalTimezone] = useState("Europe/Lisbon");
+  const [depTzManual, setDepTzManual] = useState(false);
+  const [arrTzManual, setArrTzManual] = useState(false);
   const [terminal, setTerminal] = useState("");
   const [gate, setGate] = useState("");
   const [seat, setSeat] = useState("");
@@ -57,13 +76,27 @@ export function FlightFormModal({
   useEffect(() => {
     if (!open) return;
     if (editingFlight) {
+      const depTz =
+        editingFlight.departure_timezone ||
+        lookupAirportTimezone(editingFlight.departure_airport) ||
+        getBrowserTimeZone();
+      const arrTz =
+        editingFlight.arrival_timezone ||
+        lookupAirportTimezone(editingFlight.arrival_airport) ||
+        trip?.timezone ||
+        getBrowserTimeZone();
+
       setType(editingFlight.type);
       setAirline(editingFlight.airline || "");
       setFlightNumber(editingFlight.flight_number || "");
       setDepartureAirport(editingFlight.departure_airport);
       setArrivalAirport(editingFlight.arrival_airport);
-      setDepartureTime(toDateTimeLocalValue(editingFlight.departure_time));
-      setArrivalTime(toDateTimeLocalValue(editingFlight.arrival_time));
+      setDepartureTimezone(depTz);
+      setArrivalTimezone(arrTz);
+      setDepartureTime(toDateTimeLocalInZone(editingFlight.departure_time, depTz));
+      setArrivalTime(toDateTimeLocalInZone(editingFlight.arrival_time, arrTz));
+      setDepTzManual(Boolean(editingFlight.departure_timezone));
+      setArrTzManual(Boolean(editingFlight.arrival_timezone));
       setTerminal(editingFlight.terminal || "");
       setGate(editingFlight.gate || "");
       setSeat(editingFlight.seat || "");
@@ -76,14 +109,56 @@ export function FlightFormModal({
       setDepartureAirport("");
       setArrivalAirport("");
       setDepartureTime(`${defaultDate}T09:00`);
-      setArrivalTime(`${defaultDate}T12:30`);
+      setArrivalTime(`${defaultDate}T16:30`);
+      setDepartureTimezone(getBrowserTimeZone());
+      setArrivalTimezone(trip?.timezone || "UTC");
+      setDepTzManual(false);
+      setArrTzManual(false);
       setTerminal("");
       setGate("");
       setSeat("");
       setConfirmationCode("");
       setNotes("");
     }
-  }, [defaultDate, editingFlight, open]);
+  }, [defaultDate, editingFlight, open, trip?.timezone]);
+
+  const timezoneOptions = useMemo(() => {
+    const existing = new Set(COMMON_TIMEZONES.map((t) => t.value));
+    const list = [...COMMON_TIMEZONES];
+    if (departureTimezone && !existing.has(departureTimezone)) {
+      list.unshift({ value: departureTimezone, label: departureTimezone });
+      existing.add(departureTimezone);
+    }
+    if (arrivalTimezone && !existing.has(arrivalTimezone)) {
+      list.unshift({ value: arrivalTimezone, label: arrivalTimezone });
+    }
+    return list;
+  }, [arrivalTimezone, departureTimezone]);
+
+  const liveDurationPreview = useMemo(() => {
+    if (!departureTime || !arrivalTime) return null;
+    const depIso = zonedDateTimeToUtcIso(departureTime, departureTimezone);
+    const arrIso = zonedDateTimeToUtcIso(arrivalTime, arrivalTimezone);
+    const diffMs = new Date(arrIso).getTime() - new Date(depIso).getTime();
+    if (diffMs <= 0) return null;
+    return calculateFlightDuration(depIso, arrIso);
+  }, [arrivalTime, arrivalTimezone, departureTime, departureTimezone]);
+
+  function handleDepartureCodeChange(val: string) {
+    setDepartureAirport(val);
+    if (!depTzManual) {
+      const matched = lookupAirportTimezone(val);
+      if (matched) setDepartureTimezone(matched);
+    }
+  }
+
+  function handleArrivalCodeChange(val: string) {
+    setArrivalAirport(val);
+    if (!arrTzManual) {
+      const matched = lookupAirportTimezone(val);
+      if (matched) setArrivalTimezone(matched);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -92,10 +167,12 @@ export function FlightFormModal({
       return;
     }
 
-    const depIso = fromDateTimeLocalValue(departureTime);
-    const arrIso = fromDateTimeLocalValue(arrivalTime);
+    const depIso = zonedDateTimeToUtcIso(departureTime, departureTimezone);
+    const arrIso = zonedDateTimeToUtcIso(arrivalTime, arrivalTimezone);
     if (new Date(arrIso).getTime() <= new Date(depIso).getTime()) {
-      toast.error("Arrival time must be after departure time");
+      toast.error(
+        "Arrival time must be after departure time (accounting for timezones)"
+      );
       return;
     }
 
@@ -110,6 +187,8 @@ export function FlightFormModal({
         arrival_airport: arrivalAirport.trim().toUpperCase(),
         departure_time: depIso,
         arrival_time: arrIso,
+        departure_timezone: departureTimezone,
+        arrival_timezone: arrivalTimezone,
         terminal: terminal.trim() || null,
         gate: gate.trim() || null,
         seat: seat.trim() || null,
@@ -138,7 +217,8 @@ export function FlightFormModal({
             {editingFlight ? "Edit Flight / Transit" : "Add Flight or Transit"}
           </DialogTitle>
           <DialogDescription>
-            Track flights, rail journeys, car rentals, or airport transfers.
+            Enter local departure and arrival times with their respective timezones—duration and
+            layovers adjust automatically.
           </DialogDescription>
         </DialogHeader>
 
@@ -185,7 +265,7 @@ export function FlightFormModal({
                 id="flt-from"
                 placeholder="e.g., YYZ"
                 value={departureAirport}
-                onChange={(e) => setDepartureAirport(e.target.value)}
+                onChange={(e) => handleDepartureCodeChange(e.target.value)}
                 required
                 className="font-mono uppercase"
               />
@@ -196,7 +276,7 @@ export function FlightFormModal({
                 id="flt-to"
                 placeholder="e.g., LIS"
                 value={arrivalAirport}
-                onChange={(e) => setArrivalAirport(e.target.value)}
+                onChange={(e) => handleArrivalCodeChange(e.target.value)}
                 required
                 className="font-mono uppercase"
               />
@@ -204,29 +284,78 @@ export function FlightFormModal({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="flt-dep">Departure (Local Time)</Label>
-              <Input
-                id="flt-dep"
-                type="datetime-local"
-                value={departureTime}
-                onChange={(e) => setDepartureTime(e.target.value)}
-                required
-                className="font-mono"
-              />
+            <div className="space-y-2 rounded-xl border border-[var(--trek-border)] bg-[var(--trek-bg)] p-3">
+              <div>
+                <Label htmlFor="flt-dep">Departure (Origin Local Time)</Label>
+                <Input
+                  id="flt-dep"
+                  type="datetime-local"
+                  value={departureTime}
+                  onChange={(e) => setDepartureTime(e.target.value)}
+                  required
+                  className="font-mono bg-[var(--trek-surface)]"
+                />
+              </div>
+              <div>
+                <Label htmlFor="flt-dep-tz">Departure Timezone</Label>
+                <Select
+                  id="flt-dep-tz"
+                  value={departureTimezone}
+                  onChange={(e) => {
+                    setDepartureTimezone(e.target.value);
+                    setDepTzManual(true);
+                  }}
+                  className="h-9 text-xs bg-[var(--trek-surface)]"
+                >
+                  {timezoneOptions.map((tz) => (
+                    <option key={`dep-${tz.value}`} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-            <div>
-              <Label htmlFor="flt-arr">Arrival (Local Time)</Label>
-              <Input
-                id="flt-arr"
-                type="datetime-local"
-                value={arrivalTime}
-                onChange={(e) => setArrivalTime(e.target.value)}
-                required
-                className="font-mono"
-              />
+
+            <div className="space-y-2 rounded-xl border border-[var(--trek-border)] bg-[var(--trek-bg)] p-3">
+              <div>
+                <Label htmlFor="flt-arr">Arrival (Destination Local Time)</Label>
+                <Input
+                  id="flt-arr"
+                  type="datetime-local"
+                  value={arrivalTime}
+                  onChange={(e) => setArrivalTime(e.target.value)}
+                  required
+                  className="font-mono bg-[var(--trek-surface)]"
+                />
+              </div>
+              <div>
+                <Label htmlFor="flt-arr-tz">Arrival Timezone</Label>
+                <Select
+                  id="flt-arr-tz"
+                  value={arrivalTimezone}
+                  onChange={(e) => {
+                    setArrivalTimezone(e.target.value);
+                    setArrTzManual(true);
+                  }}
+                  className="h-9 text-xs bg-[var(--trek-surface)]"
+                >
+                  {timezoneOptions.map((tz) => (
+                    <option key={`arr-${tz.value}`} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
           </div>
+
+          {liveDurationPreview && (
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--trek-border)] bg-[var(--trek-surface-subtle)] px-3 py-2 text-xs">
+              <Clock className="h-3.5 w-3.5 text-[var(--trek-accent)]" />
+              <span className="text-[var(--trek-muted)]">Timezone-adjusted duration:</span>
+              <span className="font-mono font-semibold">{liveDurationPreview}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>

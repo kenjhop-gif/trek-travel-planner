@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useTrek } from "@/lib/store";
 import { Stay, StayInput } from "@/lib/types";
-import { fromDateTimeLocalValue, toDateTimeLocalValue } from "@/lib/utils";
+import { fromDateTimeLocalValue, geocodeAddress, toDateTimeLocalValue } from "@/lib/utils";
 import { PlacesAutocompleteInput } from "./places-autocomplete-input";
 import { Button } from "./ui/button";
 import {
@@ -98,14 +98,25 @@ export function StayFormModal({
     const parsedLat = lat.trim() ? Number(lat) : null;
     const parsedLng = lng.trim() ? Number(lng) : null;
 
+    let finalLat = parsedLat != null && !Number.isNaN(parsedLat) ? parsedLat : null;
+    let finalLng = parsedLng != null && !Number.isNaN(parsedLng) ? parsedLng : null;
+
     setSubmitting(true);
     try {
+      if (finalLat == null || finalLng == null) {
+        const geo = await geocodeAddress(address.trim() || name.trim());
+        if (geo) {
+          finalLat = geo.lat;
+          finalLng = geo.lng;
+        }
+      }
+
       const payload: StayInput = {
         trip_id: tripId,
         name: name.trim(),
         address: address.trim(),
-        lat: parsedLat != null && !Number.isNaN(parsedLat) ? parsedLat : null,
-        lng: parsedLng != null && !Number.isNaN(parsedLng) ? parsedLng : null,
+        lat: finalLat,
+        lng: finalLng,
         check_in: inIso,
         check_out: outIso,
         confirmation_code: confirmationCode.trim() || null,

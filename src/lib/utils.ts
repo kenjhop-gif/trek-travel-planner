@@ -345,3 +345,182 @@ export function describeWmoWeatherCode(code: number): {
   if (code >= 95) return { label: "Thunderstorm", kind: "storm" };
   return { label: "Fair", kind: "partly" };
 }
+
+function getTzParts(date: Date, timeZone: string) {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const map: Record<string, number> = {};
+  for (const part of dtf.formatToParts(date)) {
+    if (part.type !== "literal") {
+      map[part.type] = Number(part.value);
+    }
+  }
+  const hour = map.hour === 24 ? 0 : map.hour;
+  return {
+    year: map.year,
+    month: map.month,
+    day: map.day,
+    hour,
+    minute: map.minute,
+    second: map.second,
+  };
+}
+
+/**
+ * Convert a `YYYY-MM-DDTHH:mm` wall-clock timestamp in `timeZone` into an exact UTC ISO string.
+ */
+export function zonedDateTimeToUtcIso(
+  localDateTimeStr: string,
+  timeZone?: string | null
+): string {
+  if (!localDateTimeStr) return new Date().toISOString();
+  if (!timeZone) {
+    return fromDateTimeLocalValue(localDateTimeStr);
+  }
+  try {
+    const [datePart, timePart = "00:00"] = localDateTimeStr.split("T");
+    const [y, m, d] = datePart.split("-").map(Number);
+    const [hh, mm] = timePart.split(":").map(Number);
+
+    const targetUtcMs = Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
+    // Two-pass offset convergence handles DST transitions cleanly
+    let guessMs = targetUtcMs;
+    for (let i = 0; i < 2; i++) {
+      const p = getTzParts(new Date(guessMs), timeZone);
+      const renderedMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+      guessMs += targetUtcMs - renderedMs;
+    }
+    return new Date(guessMs).toISOString();
+  } catch {
+    return fromDateTimeLocalValue(localDateTimeStr);
+  }
+}
+
+export function toDateTimeLocalInZone(
+  isoStr: string,
+  timeZone?: string | null
+): string {
+  if (!timeZone) return toDateTimeLocalValue(isoStr);
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = getTzParts(d, timeZone);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  } catch {
+    return toDateTimeLocalValue(isoStr);
+  }
+}
+
+export function formatTimeInZone(
+  isoStr: string,
+  timeZone?: string | null
+): string {
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      ...(timeZone ? { timeZone } : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(d);
+  } catch {
+    return formatTime(isoStr);
+  }
+}
+
+export function formatShortDateInZone(
+  isoStr: string,
+  timeZone?: string | null
+): string {
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      ...(timeZone ? { timeZone } : {}),
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    }).format(d);
+  } catch {
+    return formatShortDate(isoStr);
+  }
+}
+
+export function extractDateStrInZone(
+  isoStr: string,
+  timeZone?: string | null
+): string {
+  if (!timeZone) return extractLocalDateStr(isoStr);
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = getTzParts(d, timeZone);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  } catch {
+    return extractLocalDateStr(isoStr);
+  }
+}
+
+export function getTimezoneShortName(
+  isoStr: string,
+  timeZone?: string | null
+): string {
+  if (!timeZone) return "";
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "short",
+    }).formatToParts(d);
+    return parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export async function geocodeAddress(
+  query: string
+): Promise<{ lat: number; lng: number } | null> {
+  const cleaned = query.trim();
+  if (!cleaned) return null;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+        cleaned
+      )}`,
+      {
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const lat = Number(rows[0].lat);
+    const lng = Number(rows[0].lon);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+    return { lat, lng };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

@@ -13,13 +13,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { lookupAirportTimezone } from "@/lib/airports";
 import { useTrek } from "@/lib/store";
 import { Flight, TransitType } from "@/lib/types";
 import {
   calculateFlightDuration,
   calculateLayover,
-  formatShortDate,
-  formatTime,
+  formatShortDateInZone,
+  formatTimeInZone,
+  getTimezoneShortName,
 } from "@/lib/utils";
 import { CopyButton } from "./copy-button";
 import { FlightFormModal } from "./flight-form-modal";
@@ -109,6 +111,12 @@ export function FlightsTab({ tripId, tripStartDate }: FlightsTabProps) {
               leg.departure_time,
               leg.arrival_time
             );
+            const depTz =
+              leg.departure_timezone || lookupAirportTimezone(leg.departure_airport);
+            const arrTz =
+              leg.arrival_timezone || lookupAirportTimezone(leg.arrival_airport);
+            const depTzLabel = getTimezoneShortName(leg.departure_time, depTz);
+            const arrTzLabel = getTimezoneShortName(leg.arrival_time, arrTz);
 
             return (
               <React.Fragment key={leg.id}>
@@ -146,7 +154,7 @@ export function FlightsTab({ tripId, tripStartDate }: FlightsTabProps) {
                           ) : null}
                         </div>
                         <div className="text-xs text-[var(--trek-muted)]">
-                          {formatShortDate(leg.departure_time)}
+                          {formatShortDateInZone(leg.departure_time, depTz)}
                         </div>
                       </div>
                     </div>
@@ -187,10 +195,15 @@ export function FlightsTab({ tripId, tripStartDate }: FlightsTabProps) {
                         {leg.departure_airport}
                       </div>
                       <div className="font-mono text-sm text-[var(--trek-text)] mt-0.5">
-                        {formatTime(leg.departure_time)}
+                        {formatTimeInZone(leg.departure_time, depTz)}
+                        {depTzLabel && (
+                          <span className="ml-1.5 text-[11px] text-[var(--trek-muted)]">
+                            {depTzLabel}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[var(--trek-muted)]">
-                        {formatShortDate(leg.departure_time)}
+                        {formatShortDateInZone(leg.departure_time, depTz)}
                       </div>
                     </div>
 
@@ -213,10 +226,15 @@ export function FlightsTab({ tripId, tripStartDate }: FlightsTabProps) {
                         {leg.arrival_airport}
                       </div>
                       <div className="font-mono text-sm text-[var(--trek-text)] mt-0.5">
-                        {formatTime(leg.arrival_time)}
+                        {formatTimeInZone(leg.arrival_time, arrTz)}
+                        {arrTzLabel && (
+                          <span className="ml-1.5 text-[11px] text-[var(--trek-muted)]">
+                            {arrTzLabel}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[var(--trek-muted)]">
-                        {formatShortDate(leg.arrival_time)}
+                        {formatShortDateInZone(leg.arrival_time, arrTz)}
                       </div>
                     </div>
                   </div>

@@ -76,9 +76,30 @@
   color-scheme: dark;
 }
 
+:root,
+[data-font-pack="editorial-serif"] {
+  --trek-font-heading: var(--font-fraunces), Georgia, serif;
+  --trek-font-body: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+}
+
+[data-font-pack="classic-magazine"] {
+  --trek-font-heading: var(--font-playfair), Georgia, serif;
+  --trek-font-body: var(--font-inter), system-ui, -apple-system, sans-serif;
+}
+
+[data-font-pack="modern-geometric"] {
+  --trek-font-heading: var(--font-space-grotesk), system-ui, sans-serif;
+  --trek-font-body: var(--font-dm-sans), system-ui, -apple-system, sans-serif;
+}
+
+[data-font-pack="warm-humanist"] {
+  --trek-font-heading: var(--font-lora), Georgia, serif;
+  --trek-font-body: var(--font-source-sans), system-ui, -apple-system, sans-serif;
+}
+
 @theme inline {
-  --font-serif: var(--font-fraunces), Georgia, serif;
-  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-serif: var(--trek-font-heading);
+  --font-sans: var(--trek-font-body);
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 
   --color-bg: var(--trek-bg);

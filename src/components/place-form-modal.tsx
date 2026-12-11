@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useTrek } from "@/lib/store";
 import { Place, PlaceCategory, PlaceInput, PlacePriority, Trip } from "@/lib/types";
-import { getTripDayList } from "@/lib/utils";
+import { geocodeAddress, getTripDayList } from "@/lib/utils";
 import { PlacesAutocompleteInput } from "./places-autocomplete-input";
 import { Button } from "./ui/button";
 import {
@@ -97,16 +97,30 @@ export function PlaceFormModal({
     const parsedLat = lat.trim() ? Number(lat) : null;
     const parsedLng = lng.trim() ? Number(lng) : null;
 
+    let finalLat = parsedLat != null && !Number.isNaN(parsedLat) ? parsedLat : null;
+    let finalLng = parsedLng != null && !Number.isNaN(parsedLng) ? parsedLng : null;
+
     setSubmitting(true);
     try {
+      if (finalLat == null || finalLng == null) {
+        const query = address.trim()
+          ? address.trim()
+          : `${name.trim()}, ${trip.destination}`;
+        const geo = await geocodeAddress(query);
+        if (geo) {
+          finalLat = geo.lat;
+          finalLng = geo.lng;
+        }
+      }
+
       const payload: PlaceInput = {
         trip_id: trip.id,
         name: name.trim(),
         category,
         priority,
         address: address.trim() || null,
-        lat: parsedLat != null && !Number.isNaN(parsedLat) ? parsedLat : null,
-        lng: parsedLng != null && !Number.isNaN(parsedLng) ? parsedLng : null,
+        lat: finalLat,
+        lng: finalLng,
         assigned_day: assignedDay || null,
         opening_hours: openingHours.trim() || null,
         url: url.trim() || null,
