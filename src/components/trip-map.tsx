@@ -3,9 +3,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AdvancedMarker,
+  InfoWindow,
   Map as GoogleMap,
   Marker,
   useMap,
+  useMapsLibrary,
 } from "@vis.gl/react-google-maps";
 import {
   BedDouble,
@@ -181,14 +183,30 @@ function MapViewportController({
   return null;
 }
 
+function mapGooglePrimaryTypeToNearbyCategory(primaryType?: string | null): NearbyCategory {
+  const t = (primaryType ?? "").toLowerCase();
+  if (t.includes("cafe") || t.includes("coffee") || t.includes("bakery")) return "Cafes";
+  if (t.includes("bar") || t.includes("pub") || t.includes("night")) return "Bars";
+  if (t.includes("museum") || t.includes("gallery")) return "Museums";
+  if (t.includes("shop") || t.includes("mall") || t.includes("store") || t.includes("market")) {
+    return "Shopping";
+  }
+  if (t.includes("restaurant") || t.includes("food") || t.includes("meal")) return "Food";
+  return "Attractions";
+}
+
 function LiveGoogleMapCanvas({
   center,
   pins,
   nearbyPois,
   selectedPinId,
-  selectedNearbyId,
+  selectedNearby,
+  distanceText,
   onSelectPin,
   onSelectNearby,
+  onCloseSelection,
+  onSaveNearby,
+  savingNearbyId,
   onCenterChange,
   isDark,
 }: {
@@ -196,22 +214,79 @@ function LiveGoogleMapCanvas({
   pins: MapPinItem[];
   nearbyPois: NearbyPoi[];
   selectedPinId: string | null;
-  selectedNearbyId: string | null;
+  selectedNearby: NearbyPoi | null;
+  distanceText: string | null;
   onSelectPin: (pinId: string) => void;
   onSelectNearby: (poi: NearbyPoi) => void;
+  onCloseSelection: () => void;
+  onSaveNearby: (poi: NearbyPoi) => void;
+  savingNearbyId: string | null;
   onCenterChange?: (c: { lat: number; lng: number }) => void;
   isDark: boolean;
 }) {
+  const placesLib = useMapsLibrary("places");
+
   const selectedPin = useMemo(
     () => pins.find((p) => getPinId(p) === selectedPinId) ?? null,
     [pins, selectedPinId]
   );
-  const selectedNearby = useMemo(
-    () => nearbyPois.find((p) => p.id === selectedNearbyId) ?? null,
-    [nearbyPois, selectedNearbyId]
-  );
 
   const hasMapId = Boolean(GOOGLE_MAPS_MAP_ID);
+  const selectedNearbyId = selectedNearby?.id ?? null;
+
+  async function handleNativePoiClick(placeId: string) {
+    if (!placesLib?.Place) return;
+    try {
+      const place = new placesLib.Place({ id: placeId });
+      await place.fetchFields({
+        fields: [
+          "id",
+          "displayName",
+          "formattedAddress",
+          "location",
+          "rating",
+          "userRatingCount",
+          "googleMapsURI",
+          "websiteURI",
+          "regularOpeningHours",
+          "primaryType",
+        ],
+      });
+      const name = place.displayName?.trim();
+      const lat = place.location?.lat();
+      const lng = place.location?.lng();
+      if (!name || typeof lat !== "number" || typeof lng !== "number") return;
+
+      const cat = mapGooglePrimaryTypeToNearbyCategory(place.primaryType);
+      const meta = NEARBY_CATEGORIES.find((c) => c.id === cat) ?? NEARBY_CATEGORIES[3];
+      const weekdayHours = place.regularOpeningHours?.weekdayDescriptions;
+
+      onSelectNearby({
+        id: `gplace-${place.id}`,
+        name,
+        category: cat,
+        mappedPlaceCategory: meta.mappedPlaceCategory,
+        color: meta.color,
+        lat,
+        lng,
+        address: place.formattedAddress ?? null,
+        opening_hours:
+          weekdayHours && weekdayHours.length > 0 ? weekdayHours[0] : null,
+        url: place.websiteURI ?? null,
+        rating: typeof place.rating === "number" ? place.rating : null,
+        userRatingCount:
+          typeof place.userRatingCount === "number" ? place.userRatingCount : null,
+        googleMapsUrl:
+          place.googleMapsURI ??
+          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+            name
+          )}&query_place_id=${encodeURIComponent(place.id)}`,
+        source: "google",
+      });
+    } catch {
+      // Ignore if native POI lookup fails
+    }
+  }
 
   return (
     <GoogleMap
@@ -222,6 +297,12 @@ function LiveGoogleMapCanvas({
       styles={!hasMapId && isDark ? DARK_MAP_STYLES : undefined}
       disableDefaultUI={false}
       gestureHandling="greedy"
+      onClick={(ev) => {
+        if (ev.detail.placeId) {
+          ev.stop();
+          handleNativePoiClick(ev.detail.placeId);
+        }
+      }}
       onCameraChanged={(ev) => {
         if (ev.detail.center) {
           onCenterChange?.(ev.detail.center);
@@ -262,11 +343,23 @@ function LiveGoogleMapCanvas({
             key={id}
             position={{ lat, lng }}
             title={item.data.name}
+            clickable={true}
             onClick={() => onSelectPin(id)}
           >
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               aria-label={item.data.name}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectPin(id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectPin(id);
+                }
+              }}
               className={cn(
                 "flex items-center justify-center rounded-full border-2 border-white shadow-md transition-transform cursor-pointer",
                 isSelected ? "h-9 w-9 scale-115 ring-2 ring-[var(--trek-accent)]" : "h-7 w-7",
@@ -281,7 +374,7 @@ function LiveGoogleMapCanvas({
               ) : (
                 <MapPin className="h-3.5 w-3.5 text-white" />
               )}
-            </button>
+            </div>
           </AdvancedMarker>
         );
       })}
@@ -303,14 +396,26 @@ function LiveGoogleMapCanvas({
             key={poi.id}
             position={{ lat: poi.lat, lng: poi.lng }}
             title={`${poi.name} (${poi.category})`}
+            clickable={true}
             onClick={() => onSelectNearby(poi)}
           >
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               aria-label={poi.name}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectNearby(poi);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectNearby(poi);
+                }
+              }}
               className={cn(
                 "flex items-center justify-center rounded-full bg-white shadow-md transition-transform cursor-pointer",
-                isSelected ? "h-7 w-7 scale-115" : "h-5 w-5"
+                isSelected ? "h-7 w-7 scale-115 ring-2 ring-[var(--trek-accent)]" : "h-5 w-5"
               )}
               style={{ border: `3px solid ${poi.color}` }}
             >
@@ -318,10 +423,137 @@ function LiveGoogleMapCanvas({
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: poi.color }}
               />
-            </button>
+            </div>
           </AdvancedMarker>
         );
       })}
+
+      {/* Native Google Maps InfoWindow for selected saved stay/place */}
+      {selectedPin && selectedPin.data.lat != null && selectedPin.data.lng != null && (
+        <InfoWindow
+          position={{ lat: selectedPin.data.lat, lng: selectedPin.data.lng }}
+          pixelOffset={[0, -18]}
+          onCloseClick={onCloseSelection}
+        >
+          <div className="max-w-[230px] text-slate-900 space-y-1.5 p-0.5">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                style={{ backgroundColor: getPinColor(selectedPin) }}
+              >
+                {selectedPin.kind === "stay" ? "Stay" : selectedPin.data.category}
+              </span>
+              {distanceText && (
+                <span className="font-mono text-[10px] text-slate-500">{distanceText}</span>
+              )}
+            </div>
+            <div className="font-semibold text-sm leading-snug">
+              {selectedPin.data.name}
+            </div>
+            {selectedPin.data.address && (
+              <div className="text-[11px] text-slate-600 leading-snug">
+                {selectedPin.data.address}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-medium">
+              <a
+                href={getGoogleMapsDirectionsUrl({
+                  lat: selectedPin.data.lat,
+                  lng: selectedPin.data.lng,
+                  address: selectedPin.data.address,
+                  name: selectedPin.data.name,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sky-700 hover:underline"
+              >
+                Directions
+              </a>
+              <a
+                href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${selectedPin.data.lat},${selectedPin.data.lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sky-700 hover:underline"
+              >
+                Street View
+              </a>
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+
+      {/* Native Google Maps InfoWindow for selected nearby POI */}
+      {!selectedPin && selectedNearby && (
+        <InfoWindow
+          position={{ lat: selectedNearby.lat, lng: selectedNearby.lng }}
+          pixelOffset={[0, -14]}
+          onCloseClick={onCloseSelection}
+        >
+          <div className="max-w-[240px] text-slate-900 space-y-1.5 p-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                style={{ backgroundColor: selectedNearby.color }}
+              >
+                {selectedNearby.category}
+              </span>
+              {selectedNearby.rating != null && (
+                <span className="text-[11px] font-semibold text-amber-600">
+                  ★ {selectedNearby.rating.toFixed(1)}
+                  {selectedNearby.userRatingCount != null
+                    ? ` (${selectedNearby.userRatingCount})`
+                    : ""}
+                </span>
+              )}
+            </div>
+            <div className="font-semibold text-sm leading-snug">{selectedNearby.name}</div>
+            {selectedNearby.address && (
+              <div className="text-[11px] text-slate-600 leading-snug">
+                {selectedNearby.address}
+              </div>
+            )}
+            {selectedNearby.opening_hours && (
+              <div className="text-[11px] text-slate-500">{selectedNearby.opening_hours}</div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-medium">
+              <button
+                type="button"
+                disabled={savingNearbyId === selectedNearby.id}
+                onClick={() => onSaveNearby(selectedNearby)}
+                className="rounded bg-slate-900 px-2 py-0.5 text-white hover:bg-slate-700 cursor-pointer"
+              >
+                + Save to Trip
+              </button>
+              <a
+                href={
+                  selectedNearby.googleMapsUrl ||
+                  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                    selectedNearby.name
+                  )}%20${selectedNearby.lat},${selectedNearby.lng}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sky-700 hover:underline"
+              >
+                Google Maps
+              </a>
+              <a
+                href={getGoogleMapsDirectionsUrl({
+                  lat: selectedNearby.lat,
+                  lng: selectedNearby.lng,
+                  address: selectedNearby.address,
+                  name: selectedNearby.name,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sky-700 hover:underline"
+              >
+                Directions
+              </a>
+            </div>
+          </div>
+        </InfoWindow>
+      )}
     </GoogleMap>
   );
 }
@@ -802,7 +1034,8 @@ export function TripMap({
             pins={filteredPins}
             nearbyPois={visibleNearbyPois}
             selectedPinId={selectedPinId}
-            selectedNearbyId={selectedNearby?.id ?? null}
+            selectedNearby={selectedNearby}
+            distanceText={distanceText}
             onSelectPin={(id) => {
               setSelectedNearby(null);
               setSelectedPinId(id);
@@ -811,6 +1044,12 @@ export function TripMap({
               setSelectedPinId(null);
               setSelectedNearby(poi);
             }}
+            onCloseSelection={() => {
+              setSelectedPinId(null);
+              setSelectedNearby(null);
+            }}
+            onSaveNearby={handleSaveNearbyToTrip}
+            savingNearbyId={savingNearbyId}
             onCenterChange={setViewportCenter}
             isDark={isDark}
           />
