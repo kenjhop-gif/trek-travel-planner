@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import {
+  AlertTriangle,
+  ArrowLeft,
   Check,
   Cloud,
   CloudOff,
@@ -10,12 +12,13 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Unlink,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useTrek } from "@/lib/store";
+import { type CloudSyncPreview, useTrek } from "@/lib/store";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -53,10 +56,17 @@ function generateReadableSyncCode(): string {
 
 export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
   const {
+    trips,
+    flights,
+    stays,
+    places,
     syncConfigured,
     syncCode,
     syncStatus,
     lastSyncedAt,
+    hasPrePullBackup,
+    peekCloudSync,
+    restorePrePullBackup,
     enableCloudSync,
     disableCloudSync,
     syncNow,
@@ -66,6 +76,10 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pendingPreview, setPendingPreview] = useState<{
+    code: string;
+    preview: CloudSyncPreview;
+  } | null>(null);
 
   const isWorking = busy || syncStatus === "syncing";
 
@@ -87,15 +101,48 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
     }
     setBusy(true);
     try {
-      const res = await enableCloudSync(trimmed, "auto");
+      const preview = await peekCloudSync(trimmed);
+      if (!preview.configured) {
+        toast.error(
+          preview.error || "Cloud storage is not connected on Vercel yet."
+        );
+        return;
+      }
+      if (preview.error) {
+        toast.error(preview.error);
+        return;
+      }
+
+      if (!preview.found) {
+        const res = await enableCloudSync(trimmed, "push");
+        if (!res.ok) {
+          toast.error(res.error || "Unable to upload trips to cloud.");
+        } else {
+          toast.success("Synced! Saved this device's trips to the cloud.");
+        }
+        return;
+      }
+
+      setPendingPreview({ code: trimmed, preview });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmChoice(mode: "pull" | "push") {
+    if (!pendingPreview) return;
+    setBusy(true);
+    try {
+      const res = await enableCloudSync(pendingPreview.code, mode);
       if (!res.ok) {
-        toast.error(res.error || "Unable to connect cloud sync.");
-      } else if (res.direction === "pulled") {
-        toast.success("Synced! Pulled your trips from the cloud.");
-      } else if (res.direction === "pushed") {
-        toast.success("Synced! Saved this device's trips to the cloud.");
+        toast.error(res.error || "Unable to complete sync.");
       } else {
-        toast.success("Cloud sync connected and up to date.");
+        setPendingPreview(null);
+        if (res.direction === "pulled") {
+          toast.success("Synced! Pulled cloud trips onto this device.");
+        } else {
+          toast.success("Synced! Pushed this device's trips to the cloud.");
+        }
       }
     } finally {
       setBusy(false);
@@ -120,6 +167,17 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
     }
   }
 
+  function handleRestoreBackup() {
+    const res = restorePrePullBackup();
+    if (res.ok) {
+      toast.success(
+        `Restored local backup (${res.tripsCount ?? 0} trips) from before the last cloud pull.`
+      );
+    } else {
+      toast.error("No pre-pull local backup available.");
+    }
+  }
+
   async function handleCopyCode() {
     if (!syncCode) return;
     try {
@@ -133,6 +191,7 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
   }
 
   function handleDisconnect() {
+    setPendingPreview(null);
     disableCloudSync();
     toast.success("Cloud sync disconnected on this device");
   }
@@ -145,7 +204,13 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
     : null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setPendingPreview(null);
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -156,6 +221,32 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
             Keep trips, stays, places, and packing lists automatically synced across your devices.
           </DialogDescription>
         </DialogHeader>
+
+        {hasPrePullBackup && (
+          <div className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+              <div className="text-xs leading-snug">
+                <div className="font-medium text-[var(--trek-text)]">
+                  Previous local trips backed up
+                </div>
+                <div className="text-[11px] text-[var(--trek-muted)]">
+                  Saved automatically before the last cloud pull.
+                </div>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleRestoreBackup}
+              className="shrink-0 h-8 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Restore
+            </Button>
+          </div>
+        )}
 
         {!syncConfigured ? (
           <div className="space-y-4 mt-2">
@@ -196,6 +287,77 @@ export function CloudSyncModal({ open, onOpenChange }: CloudSyncModalProps) {
                   className={isWorking ? "h-4 w-4 animate-spin" : "h-4 w-4"}
                 />
                 Re-check Connection
+              </Button>
+            </div>
+          </div>
+        ) : pendingPreview ? (
+          <div className="space-y-4 mt-2">
+            <div className="rounded-xl border border-[var(--trek-border)] bg-[var(--trek-bg)] p-3.5 space-y-2.5">
+              <div className="text-xs font-medium text-[var(--trek-text)]">
+                Existing cloud data found for{" "}
+                <code className="font-mono text-[var(--trek-accent)]">
+                  {pendingPreview.code}
+                </code>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="rounded-lg border border-[var(--trek-border)] bg-[var(--trek-surface)] px-3 py-2">
+                  <div className="font-medium text-[var(--trek-text)]">
+                    This Device
+                  </div>
+                  <div className="text-[11px] text-[var(--trek-muted)]">
+                    {trips.length} trips · {flights.length} flights ·{" "}
+                    {stays.length} stays · {places.length} places
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[var(--trek-border)] bg-[var(--trek-surface)] px-3 py-2">
+                  <div className="font-medium text-[var(--trek-text)]">
+                    Cloud Backup
+                  </div>
+                  <div className="text-[11px] text-[var(--trek-muted)]">
+                    {pendingPreview.preview.tripsCount} trips ·{" "}
+                    {pendingPreview.preview.flightsCount} flights ·{" "}
+                    {pendingPreview.preview.staysCount} stays ·{" "}
+                    {pendingPreview.preview.placesCount} places
+                  </div>
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--trek-muted)] leading-relaxed">
+                Choose which version to keep first before automatic syncing starts:
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Button
+                type="button"
+                className="w-full"
+                onClick={() => handleConfirmChoice("pull")}
+                disabled={isWorking}
+              >
+                <Download className="h-4 w-4" />
+                Pull Cloud → This Device
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={() => handleConfirmChoice("push")}
+                disabled={isWorking}
+              >
+                <Upload className="h-4 w-4" />
+                Push This Device → Cloud
+              </Button>
+            </div>
+
+            <div className="flex justify-start">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setPendingPreview(null)}
+                disabled={isWorking}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back
               </Button>
             </div>
           </div>

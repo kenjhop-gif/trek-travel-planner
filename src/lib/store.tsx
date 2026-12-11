@@ -30,6 +30,7 @@ import { generateId } from "./utils";
 const DEMO_STORAGE_KEY = "trek-demo-store-v1";
 const SYNC_CODE_KEY = "trek-sync-code-v1";
 const SYNC_UPDATED_AT_KEY = "trek-sync-updated-at-v1";
+const PRE_PULL_BACKUP_KEY = "trek-sync-pre-pull-backup-v1";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
 export type SyncMode = "auto" | "push" | "pull";
@@ -37,6 +38,17 @@ export type SyncMode = "auto" | "push" | "pull";
 export interface SyncResult {
   ok: boolean;
   direction?: "pulled" | "pushed" | "up-to-date";
+  error?: string;
+}
+
+export interface CloudSyncPreview {
+  configured: boolean;
+  found: boolean;
+  updatedAt: number | null;
+  tripsCount: number;
+  flightsCount: number;
+  staysCount: number;
+  placesCount: number;
   error?: string;
 }
 
@@ -104,6 +116,9 @@ interface TrekContextValue {
   syncCode: string | null;
   syncStatus: SyncStatus;
   lastSyncedAt: number | null;
+  hasPrePullBackup: boolean;
+  peekCloudSync: (code: string) => Promise<CloudSyncPreview>;
+  restorePrePullBackup: () => { ok: boolean; tripsCount?: number };
   enableCloudSync: (code: string, mode?: SyncMode) => Promise<SyncResult>;
   disableCloudSync: () => void;
   syncNow: (mode?: SyncMode) => Promise<SyncResult>;
@@ -233,6 +248,7 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
   const [syncCode, setSyncCode] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [hasPrePullBackup, setHasPrePullBackup] = useState(false);
 
   const syncCodeRef = useRef<string | null>(null);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -260,7 +276,26 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
   };
 
   const applyStorePayload = useCallback(
-    (payload: StorePayload, updatedAt: number) => {
+    (
+      payload: StorePayload,
+      updatedAt: number,
+      options?: { saveBackup?: boolean }
+    ) => {
+      if (
+        options?.saveBackup &&
+        typeof window !== "undefined" &&
+        snapshotRef.current.trips.length > 0
+      ) {
+        try {
+          window.localStorage.setItem(
+            PRE_PULL_BACKUP_KEY,
+            JSON.stringify(snapshotRef.current)
+          );
+          setHasPrePullBackup(true);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       setTrips(payload.trips);
       setFlights(payload.flights);
       setStays(payload.stays);
@@ -409,7 +444,7 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
         if (mode === "pull") {
           if (remotePayload) {
             const ts = remoteUpdatedAt || Date.now();
-            applyStorePayload(remotePayload, ts);
+            applyStorePayload(remotePayload, ts, { saveBackup: true });
             setSyncStatus("synced");
             setLastSyncedAt(Date.now());
             return { ok: true, direction: "pulled" };
@@ -423,7 +458,7 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
 
         // mode === "auto"
         if (remotePayload && remoteUpdatedAt > localUpdatedAtRef.current) {
-          applyStorePayload(remotePayload, remoteUpdatedAt);
+          applyStorePayload(remotePayload, remoteUpdatedAt, { saveBackup: true });
           setSyncStatus("synced");
           setLastSyncedAt(Date.now());
           return { ok: true, direction: "pulled" };
@@ -448,6 +483,142 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
     },
     [applyStorePayload, pushPayloadToCloud]
   );
+
+  const peekCloudSync = useCallback(
+    async (code: string): Promise<CloudSyncPreview> => {
+      const trimmed = code.trim();
+      if (trimmed.length < 4) {
+        return {
+          configured: syncConfigured,
+          found: false,
+          updatedAt: null,
+          tripsCount: 0,
+          flightsCount: 0,
+          staysCount: 0,
+          placesCount: 0,
+          error: "Sync code must be at least 4 characters.",
+        };
+      }
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return {
+          configured: syncConfigured,
+          found: false,
+          updatedAt: null,
+          tripsCount: 0,
+          flightsCount: 0,
+          staysCount: 0,
+          placesCount: 0,
+          error: "Device is offline.",
+        };
+      }
+
+      try {
+        const res = await fetch("/api/sync", {
+          method: "GET",
+          headers: { "x-trek-sync-code": trimmed },
+          cache: "no-store",
+        });
+        const json = (await res.json()) as {
+          configured?: boolean;
+          found?: boolean;
+          updatedAt?: number | null;
+          data?: unknown;
+          error?: string;
+        };
+
+        const configured = Boolean(json.configured);
+        setSyncConfigured(configured);
+
+        if (!configured) {
+          return {
+            configured: false,
+            found: false,
+            updatedAt: null,
+            tripsCount: 0,
+            flightsCount: 0,
+            staysCount: 0,
+            placesCount: 0,
+            error: "Cloud storage is not connected on Vercel yet.",
+          };
+        }
+
+        if (!res.ok) {
+          return {
+            configured: true,
+            found: false,
+            updatedAt: null,
+            tripsCount: 0,
+            flightsCount: 0,
+            staysCount: 0,
+            placesCount: 0,
+            error: json.error || "Unable to inspect cloud backup.",
+          };
+        }
+
+        const remotePayload = json.found ? normalizeStorePayload(json.data) : null;
+        if (!remotePayload) {
+          return {
+            configured: true,
+            found: false,
+            updatedAt: null,
+            tripsCount: 0,
+            flightsCount: 0,
+            staysCount: 0,
+            placesCount: 0,
+          };
+        }
+
+        return {
+          configured: true,
+          found: true,
+          updatedAt: typeof json.updatedAt === "number" ? json.updatedAt : null,
+          tripsCount: remotePayload.trips.length,
+          flightsCount: remotePayload.flights.length,
+          staysCount: remotePayload.stays.length,
+          placesCount: remotePayload.places.length,
+        };
+      } catch (err) {
+        return {
+          configured: syncConfigured,
+          found: false,
+          updatedAt: null,
+          tripsCount: 0,
+          flightsCount: 0,
+          staysCount: 0,
+          placesCount: 0,
+          error: err instanceof Error ? err.message : "Network error while checking cloud.",
+        };
+      }
+    },
+    [syncConfigured]
+  );
+
+  const restorePrePullBackup = useCallback((): {
+    ok: boolean;
+    tripsCount?: number;
+  } => {
+    if (typeof window === "undefined") return { ok: false };
+    try {
+      const raw = window.localStorage.getItem(PRE_PULL_BACKUP_KEY);
+      if (!raw) {
+        setHasPrePullBackup(false);
+        return { ok: false };
+      }
+      const parsed = normalizeStorePayload(JSON.parse(raw));
+      if (!parsed) {
+        return { ok: false };
+      }
+      const now = Date.now();
+      applyStorePayload(parsed, now, { saveBackup: false });
+      window.localStorage.removeItem(PRE_PULL_BACKUP_KEY);
+      setHasPrePullBackup(false);
+      scheduleCloudPush(parsed, now);
+      return { ok: true, tripsCount: parsed.trips.length };
+    } catch {
+      return { ok: false };
+    }
+  }, [applyStorePayload, scheduleCloudPush]);
 
   const enableCloudSync = useCallback(
     async (code: string, mode: SyncMode = "auto"): Promise<SyncResult> => {
@@ -516,6 +687,13 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
 
     async function hydrate() {
       localUpdatedAtRef.current = readLocalUpdatedAt();
+      if (typeof window !== "undefined") {
+        try {
+          setHasPrePullBackup(Boolean(window.localStorage.getItem(PRE_PULL_BACKUP_KEY)));
+        } catch {
+          setHasPrePullBackup(false);
+        }
+      }
 
       const supabase = getSupabaseClient();
       if (supabase) {
@@ -1452,6 +1630,9 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       syncCode,
       syncStatus,
       lastSyncedAt,
+      hasPrePullBackup,
+      peekCloudSync,
+      restorePrePullBackup,
       enableCloudSync,
       disableCloudSync,
       syncNow,
@@ -1505,6 +1686,9 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       syncCode,
       syncStatus,
       lastSyncedAt,
+      hasPrePullBackup,
+      peekCloudSync,
+      restorePrePullBackup,
       enableCloudSync,
       disableCloudSync,
       syncNow,
