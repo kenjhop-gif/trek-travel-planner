@@ -11,13 +11,23 @@ import {
   BedDouble,
   Check,
   Clock,
+  Compass,
   ExternalLink,
+  Loader2,
   LocateFixed,
   MapPin,
   Navigation,
+  Plus,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  fetchNearbyPois,
+  NEARBY_CATEGORIES,
+  NearbyCategory,
+  NearbyPoi,
+} from "@/lib/overpass";
 import { useTrek } from "@/lib/store";
 import { MapPinItem, Place, PlaceCategory, Stay, Trip } from "@/lib/types";
 import {
@@ -35,6 +45,7 @@ import {
   GOOGLE_MAPS_MAP_ID,
   isGoogleMapsConfigured,
 } from "./google-maps-provider";
+import { LeafletMapCanvas } from "./leaflet-map-canvas";
 import { useTheme } from "./theme-provider";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -110,10 +121,12 @@ function getPinColor(item: MapPinItem): string {
 function MapViewportController({
   pins,
   selectedPin,
+  selectedNearby,
   fallbackCenter,
 }: {
   pins: MapPinItem[];
   selectedPin: MapPinItem | null;
+  selectedNearby: NearbyPoi | null;
   fallbackCenter: { lat: number; lng: number };
 }) {
   const map = useMap();
@@ -123,6 +136,11 @@ function MapViewportController({
 
     if (selectedPin && selectedPin.data.lat != null && selectedPin.data.lng != null) {
       map.panTo({ lat: selectedPin.data.lat, lng: selectedPin.data.lng });
+      return;
+    }
+
+    if (selectedNearby) {
+      map.panTo({ lat: selectedNearby.lat, lng: selectedNearby.lng });
       return;
     }
 
@@ -148,7 +166,7 @@ function MapViewportController({
       });
       map.fitBounds(bounds, 48);
     }
-  }, [fallbackCenter, map, pins, selectedPin]);
+  }, [fallbackCenter, map, pins, selectedNearby, selectedPin]);
 
   return null;
 }
@@ -156,19 +174,31 @@ function MapViewportController({
 function LiveGoogleMapCanvas({
   center,
   pins,
+  nearbyPois,
   selectedPinId,
+  selectedNearbyId,
   onSelectPin,
+  onSelectNearby,
+  onCenterChange,
   isDark,
 }: {
   center: { lat: number; lng: number };
   pins: MapPinItem[];
+  nearbyPois: NearbyPoi[];
   selectedPinId: string | null;
+  selectedNearbyId: string | null;
   onSelectPin: (pinId: string) => void;
+  onSelectNearby: (poi: NearbyPoi) => void;
+  onCenterChange?: (c: { lat: number; lng: number }) => void;
   isDark: boolean;
 }) {
   const selectedPin = useMemo(
     () => pins.find((p) => getPinId(p) === selectedPinId) ?? null,
     [pins, selectedPinId]
+  );
+  const selectedNearby = useMemo(
+    () => nearbyPois.find((p) => p.id === selectedNearbyId) ?? null,
+    [nearbyPois, selectedNearbyId]
   );
 
   const hasMapId = Boolean(GOOGLE_MAPS_MAP_ID);
@@ -182,11 +212,17 @@ function LiveGoogleMapCanvas({
       styles={!hasMapId && isDark ? DARK_MAP_STYLES : undefined}
       disableDefaultUI={false}
       gestureHandling="greedy"
+      onCameraChanged={(ev) => {
+        if (ev.detail.center) {
+          onCenterChange?.(ev.detail.center);
+        }
+      }}
       className="h-full w-full"
     >
       <MapViewportController
         pins={pins}
         selectedPin={selectedPin}
+        selectedNearby={selectedNearby}
         fallbackCenter={center}
       />
 
@@ -239,122 +275,44 @@ function LiveGoogleMapCanvas({
           </AdvancedMarker>
         );
       })}
-    </GoogleMap>
-  );
-}
 
-function FallbackPinCanvas({
-  pins,
-  selectedPinId,
-  onSelectPin,
-  isDark,
-}: {
-  pins: MapPinItem[];
-  selectedPinId: string | null;
-  onSelectPin: (pinId: string) => void;
-  isDark: boolean;
-}) {
-  const withCoords = pins.filter((p) => p.data.lat != null && p.data.lng != null);
-
-  const bounds = useMemo(() => {
-    if (withCoords.length === 0) return null;
-    const lats = withCoords.map((p) => p.data.lat!);
-    const lngs = withCoords.map((p) => p.data.lng!);
-    const minLat = Math.min(...lats);
-    const maxLat = Math.max(...lats);
-    const minLng = Math.min(...lngs);
-    const maxLng = Math.max(...lngs);
-    return {
-      minLat,
-      maxLat,
-      minLng,
-      maxLng,
-      latSpan: Math.max(0.015, maxLat - minLat),
-      lngSpan: Math.max(0.015, maxLng - minLng),
-    };
-  }, [withCoords]);
-
-  return (
-    <div
-      className={cn(
-        "relative h-full w-full overflow-hidden select-none",
-        isDark ? "bg-[#0B1324]" : "bg-[#EDE9DF]"
-      )}
-      style={{
-        backgroundImage: isDark
-          ? "radial-gradient(circle at 1px 1px, rgba(148,163,184,0.16) 1px, transparent 0)"
-          : "radial-gradient(circle at 1px 1px, rgba(27,42,74,0.12) 1px, transparent 0)",
-        backgroundSize: "22px 22px",
-      }}
-    >
-      {/* Top status pill */}
-      <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--trek-border)] bg-[var(--trek-surface)]/90 px-2.5 py-1 text-[11px] font-medium text-[var(--trek-muted)] backdrop-blur-sm shadow-sm">
-          <MapPin className="h-3 w-3 text-[var(--trek-accent)]" />
-          Pin Preview · Add Google Maps key for live street tiles
-        </span>
-      </div>
-
-      {withCoords.length === 0 ? (
-        <div className="flex h-full items-center justify-center p-6 text-center text-xs text-[var(--trek-muted)]">
-          No mappable coordinates match the current filter.
-        </div>
-      ) : (
-        withCoords.map((item) => {
-          const id = getPinId(item);
-          const isSelected = id === selectedPinId;
-          const color = getPinColor(item);
-          const isVisited = item.kind === "place" && item.data.visited;
-
-          const xPct = bounds
-            ? 14 + ((item.data.lng! - bounds.minLng) / bounds.lngSpan) * 72
-            : 50;
-          const yPct = bounds
-            ? 82 - ((item.data.lat! - bounds.minLat) / bounds.latSpan) * 60
-            : 50;
-
+      {nearbyPois.map((poi) => {
+        const isSelected = poi.id === selectedNearbyId;
+        if (!hasMapId) {
           return (
+            <Marker
+              key={poi.id}
+              position={{ lat: poi.lat, lng: poi.lng }}
+              title={`${poi.name} (${poi.category})`}
+              onClick={() => onSelectNearby(poi)}
+            />
+          );
+        }
+        return (
+          <AdvancedMarker
+            key={poi.id}
+            position={{ lat: poi.lat, lng: poi.lng }}
+            title={`${poi.name} (${poi.category})`}
+            onClick={() => onSelectNearby(poi)}
+          >
             <button
-              key={id}
               type="button"
-              onClick={() => onSelectPin(id)}
-              style={{
-                left: `${Math.min(88, Math.max(12, xPct))}%`,
-                top: `${Math.min(86, Math.max(18, yPct))}%`,
-              }}
-              className="group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 cursor-pointer focus-visible:outline-none"
+              aria-label={poi.name}
+              className={cn(
+                "flex items-center justify-center rounded-full bg-white shadow-md transition-transform cursor-pointer",
+                isSelected ? "h-7 w-7 scale-115" : "h-5 w-5"
+              )}
+              style={{ border: `3px solid ${poi.color}` }}
             >
               <span
-                className={cn(
-                  "flex items-center justify-center rounded-full border-2 border-white shadow-md transition-transform",
-                  isSelected
-                    ? "h-9 w-9 scale-115 ring-2 ring-[var(--trek-accent)]"
-                    : "h-7 w-7 group-hover:scale-110",
-                  isVisited && "opacity-60"
-                )}
-                style={{ backgroundColor: color }}
-              >
-                {item.kind === "stay" ? (
-                  <BedDouble className="h-3.5 w-3.5 text-white" />
-                ) : isVisited ? (
-                  <Check className="h-3.5 w-3.5 text-white" />
-                ) : (
-                  <MapPin className="h-3.5 w-3.5 text-white" />
-                )}
-              </span>
-              <span
-                className={cn(
-                  "max-w-[110px] truncate rounded-md border border-[var(--trek-border)] bg-[var(--trek-surface)]/95 px-1.5 py-0.5 text-[10px] font-medium shadow-sm",
-                  isSelected && "border-[var(--trek-accent)] text-[var(--trek-accent)]"
-                )}
-              >
-                {item.data.name}
-              </span>
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: poi.color }}
+              />
             </button>
-          );
-        })
-      )}
-    </div>
+          </AdvancedMarker>
+        );
+      })}
+    </GoogleMap>
   );
 }
 
@@ -369,13 +327,24 @@ export function TripMap({
   compact = false,
 }: TripMapProps) {
   const { isDark } = useTheme();
-  const { togglePlaceVisited, updatePlace, updateStay } = useTrek();
+  const { togglePlaceVisited, createPlace, updatePlace, updateStay } = useTrek();
 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<PlaceCategory | "all">("all");
   const [internalDayFilter, setInternalDayFilter] = useState<string>("all");
   const [internalPinId, setInternalPinId] = useState<string | null>(null);
   const [locatingMissing, setLocatingMissing] = useState(false);
+
+  // Explore Nearby state
+  const [nearbyCategories, setNearbyCategories] = useState<NearbyCategory[]>([]);
+  const [nearbyPois, setNearbyPois] = useState<NearbyPoi[]>([]);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [selectedNearby, setSelectedNearby] = useState<NearbyPoi | null>(null);
+  const [viewportCenter, setViewportCenter] = useState<{ lat: number; lng: number } | null>(
+    null
+  );
+  const [searchAnchor, setSearchAnchor] = useState<{ lat: number; lng: number } | null>(null);
+  const [savingNearbyId, setSavingNearbyId] = useState<string | null>(null);
 
   const dayFilter = controlledDayFilter ?? internalDayFilter;
   const setDayFilter = onDayFilterChange ?? setInternalDayFilter;
@@ -429,54 +398,115 @@ export function TripMap({
     const coordPin = filteredPins.find(
       (p) => p.data.lat != null && p.data.lng != null
     );
-    if (trip.center_lat != null && trip.center_lng != null) {
-      return { lat: trip.center_lat, lng: trip.center_lng };
-    }
     if (coordPin) {
       return { lat: coordPin.data.lat!, lng: coordPin.data.lng! };
     }
+    if (trip.center_lat != null && trip.center_lng != null) {
+      return { lat: trip.center_lat, lng: trip.center_lng };
+    }
     return { lat: 38.7223, lng: -9.1393 };
   }, [filteredPins, trip.center_lat, trip.center_lng]);
+
+  // Fetch nearby POIs when Explore Nearby categories or searchAnchor change
+  useEffect(() => {
+    if (nearbyCategories.length === 0) {
+      setNearbyPois([]);
+      setSelectedNearby(null);
+      return;
+    }
+
+    let cancelled = false;
+    const target = searchAnchor ?? mapCenter;
+
+    async function loadNearby() {
+      setNearbyLoading(true);
+      try {
+        const items = await fetchNearbyPois(target.lat, target.lng, nearbyCategories, 1500);
+        if (!cancelled) {
+          setNearbyPois(items);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(
+            err instanceof Error ? err.message : "Could not load nearby places"
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setNearbyLoading(false);
+        }
+      }
+    }
+
+    loadNearby();
+    return () => {
+      cancelled = true;
+    };
+  }, [mapCenter, nearbyCategories, searchAnchor]);
 
   const selectedPin = useMemo(
     () => filteredPins.find((p) => getPinId(p) === selectedPinId) ?? null,
     [filteredPins, selectedPinId]
   );
 
+  // Clear nearby selection if user clicks a saved pin
+  useEffect(() => {
+    if (selectedPinId) {
+      setSelectedNearby(null);
+    }
+  }, [selectedPinId]);
+
   const distanceText = useMemo(() => {
-    if (!selectedPin || !primaryStay) return null;
-    if (
-      selectedPin.kind === "stay" &&
-      selectedPin.data.id === primaryStay.id
-    ) {
+    if (!primaryStay || primaryStay.lat == null || primaryStay.lng == null) {
       return null;
     }
-    if (
-      selectedPin.data.lat == null ||
-      selectedPin.data.lng == null ||
-      primaryStay.lat == null ||
-      primaryStay.lng == null
-    ) {
-      return null;
+    if (selectedPin) {
+      if (selectedPin.kind === "stay" && selectedPin.data.id === primaryStay.id) {
+        return null;
+      }
+      if (selectedPin.data.lat == null || selectedPin.data.lng == null) {
+        return null;
+      }
+      return formatDistanceFromStay(
+        calculateDistanceKm(
+          primaryStay.lat,
+          primaryStay.lng,
+          selectedPin.data.lat,
+          selectedPin.data.lng
+        )
+      );
     }
-    const km = calculateDistanceKm(
-      primaryStay.lat,
-      primaryStay.lng,
-      selectedPin.data.lat,
-      selectedPin.data.lng
-    );
-    return formatDistanceFromStay(km);
-  }, [primaryStay, selectedPin]);
+    if (selectedNearby) {
+      return formatDistanceFromStay(
+        calculateDistanceKm(
+          primaryStay.lat,
+          primaryStay.lng,
+          selectedNearby.lat,
+          selectedNearby.lng
+        )
+      );
+    }
+    return null;
+  }, [primaryStay, selectedNearby, selectedPin]);
 
   const unpinnedPins = useMemo(
-    () =>
-      filteredPins.filter(
-        (p) => p.data.lat == null || p.data.lng == null
-      ),
+    () => filteredPins.filter((p) => p.data.lat == null || p.data.lng == null),
     [filteredPins]
   );
 
   const pinnedPinsCount = filteredPins.length - unpinnedPins.length;
+
+  const canSearchMovedArea = useMemo(() => {
+    if (nearbyCategories.length === 0 || !viewportCenter) return false;
+    const anchor = searchAnchor ?? mapCenter;
+    const movedKm = calculateDistanceKm(
+      anchor.lat,
+      anchor.lng,
+      viewportCenter.lat,
+      viewportCenter.lng
+    );
+    return movedKm > 0.35;
+  }, [mapCenter, nearbyCategories.length, searchAnchor, viewportCenter]);
 
   async function handleLocateUnpinned() {
     if (unpinnedPins.length === 0 || locatingMissing) return;
@@ -512,6 +542,45 @@ export function TripMap({
     if (next === "stays") setCategoryFilter("all");
   }
 
+  function toggleNearbyCategory(cat: NearbyCategory) {
+    setNearbyCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  }
+
+  async function handleSaveNearbyToTrip(poi: NearbyPoi) {
+    setSavingNearbyId(poi.id);
+    try {
+      const created = await createPlace({
+        trip_id: trip.id,
+        name: poi.name,
+        category: poi.mappedPlaceCategory,
+        address: poi.address,
+        lat: poi.lat,
+        lng: poi.lng,
+        priority: "maybe",
+        assigned_day: dayFilter !== "all" ? dayFilter : null,
+        opening_hours: poi.opening_hours,
+        url: poi.url,
+      });
+      setSelectedNearby(null);
+      setSelectedPinId(`place:${created.id}`);
+      toast.success(`Saved "${created.name}" to your trip`);
+    } finally {
+      setSavingNearbyId(null);
+    }
+  }
+
+  const alreadySavedNames = useMemo(
+    () => new Set(places.map((p) => p.name.toLowerCase())),
+    [places]
+  );
+
+  const visibleNearbyPois = useMemo(
+    () => nearbyPois.filter((p) => !alreadySavedNames.has(p.name.toLowerCase())),
+    [alreadySavedNames, nearbyPois]
+  );
+
   return (
     <div className={cn("flex flex-col", compact ? "p-4 space-y-3" : "space-y-3")}>
       {/* Header & Day Filter */}
@@ -521,8 +590,11 @@ export function TripMap({
             Trip Map
           </h3>
           <p className="text-xs text-[var(--trek-muted)]">
-            {pinnedPinsCount} pinned
-            {unpinnedPins.length > 0 ? ` · ${unpinnedPins.length} awaiting coordinates` : ""}
+            {pinnedPinsCount} saved {pinnedPinsCount === 1 ? "pin" : "pins"}
+            {visibleNearbyPois.length > 0
+              ? ` · ${visibleNearbyPois.length} nearby`
+              : ""}
+            {unpinnedPins.length > 0 ? ` · ${unpinnedPins.length} unpinned` : ""}
           </p>
         </div>
 
@@ -541,7 +613,7 @@ export function TripMap({
         </Select>
       </div>
 
-      {/* Scope Filter Pills */}
+      {/* Saved Pins Filter Pills */}
       <div className="flex flex-wrap items-center gap-1.5">
         {(
           [
@@ -600,6 +672,67 @@ export function TripMap({
           })}
       </div>
 
+      {/* Explore Nearby Layer Controls */}
+      <div className="rounded-xl border border-[var(--trek-border)] bg-[var(--trek-bg)] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--trek-muted)]">
+            <Compass className="h-3.5 w-3.5 text-[var(--trek-accent)]" />
+            Explore Around Area
+          </span>
+          {nearbyLoading ? (
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--trek-muted)]">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Searching...
+            </span>
+          ) : canSearchMovedArea && viewportCenter ? (
+            <button
+              type="button"
+              onClick={() => setSearchAnchor(viewportCenter)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--trek-accent)] hover:underline cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Search this area
+            </button>
+          ) : nearbyCategories.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setNearbyCategories([])}
+              className="text-[11px] text-[var(--trek-muted)] hover:text-[var(--trek-text)] cursor-pointer"
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {NEARBY_CATEGORIES.map((cat) => {
+            const active = nearbyCategories.includes(cat.id);
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => toggleNearbyCategory(cat.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-[background-color,border-color,color] cursor-pointer",
+                  active
+                    ? "border-[var(--trek-text)] bg-[var(--trek-surface)] text-[var(--trek-text)] shadow-xs"
+                    : "border-[var(--trek-border)] bg-transparent text-[var(--trek-muted)] hover:text-[var(--trek-text)]"
+                )}
+              >
+                <span
+                  className="h-2 w-2 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: active ? cat.color : "transparent",
+                    border: `2px solid ${cat.color}`,
+                  }}
+                />
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {unpinnedPins.length > 0 && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--trek-border)] bg-[var(--trek-surface-subtle)] px-3 py-2">
           <span className="text-xs text-[var(--trek-muted)]">
@@ -620,31 +753,52 @@ export function TripMap({
         </div>
       )}
 
-      {/* Map Viewport */}
+      {/* Street Map Viewport */}
       <div
         className={cn(
           "relative overflow-hidden rounded-2xl border border-[var(--trek-border)]",
-          compact ? "h-[360px]" : "h-[340px] sm:h-[420px]"
+          compact ? "h-[360px]" : "h-[360px] sm:h-[420px]"
         )}
       >
         {isGoogleMapsConfigured ? (
           <LiveGoogleMapCanvas
             center={mapCenter}
             pins={filteredPins}
+            nearbyPois={visibleNearbyPois}
             selectedPinId={selectedPinId}
-            onSelectPin={(id) => setSelectedPinId(id)}
+            selectedNearbyId={selectedNearby?.id ?? null}
+            onSelectPin={(id) => {
+              setSelectedNearby(null);
+              setSelectedPinId(id);
+            }}
+            onSelectNearby={(poi) => {
+              setSelectedPinId(null);
+              setSelectedNearby(poi);
+            }}
+            onCenterChange={setViewportCenter}
             isDark={isDark}
           />
         ) : (
-          <FallbackPinCanvas
+          <LeafletMapCanvas
+            center={mapCenter}
             pins={filteredPins}
+            nearbyPois={visibleNearbyPois}
             selectedPinId={selectedPinId}
-            onSelectPin={(id) => setSelectedPinId(id)}
+            selectedNearbyId={selectedNearby?.id ?? null}
+            onSelectPin={(id) => {
+              setSelectedNearby(null);
+              setSelectedPinId(id);
+            }}
+            onSelectNearby={(poi) => {
+              setSelectedPinId(null);
+              setSelectedNearby(poi);
+            }}
+            onCenterChange={setViewportCenter}
             isDark={isDark}
           />
         )}
 
-        {/* Selected Pin Detail Card (floating on desktop, slide-up sheet on mobile) */}
+        {/* Selected Saved Pin Detail Card */}
         {selectedPin && (
           <div className="fixed inset-x-3 bottom-20 z-50 md:static md:inset-auto md:absolute md:bottom-3 md:left-3 md:right-3 md:z-20 rounded-2xl border border-[var(--trek-border)] bg-[var(--trek-surface)]/95 p-4 shadow-2xl backdrop-blur-md space-y-2.5">
             <div className="flex items-start justify-between gap-2">
@@ -745,13 +899,107 @@ export function TripMap({
             </div>
           </div>
         )}
+
+        {/* Selected Nearby POI Detail Card */}
+        {!selectedPin && selectedNearby && (
+          <div className="fixed inset-x-3 bottom-20 z-50 md:static md:inset-auto md:absolute md:bottom-3 md:left-3 md:right-3 md:z-20 rounded-2xl border border-[var(--trek-border)] bg-[var(--trek-surface)]/95 p-4 shadow-2xl backdrop-blur-md space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white"
+                    style={{ backgroundColor: selectedNearby.color }}
+                  >
+                    {selectedNearby.category}
+                  </span>
+                  <Badge variant="subtle" className="text-[10px]">
+                    Nearby Discovery
+                  </Badge>
+                  {distanceText && (
+                    <span className="font-mono text-[11px] text-[var(--trek-muted)]">
+                      {distanceText}
+                    </span>
+                  )}
+                </div>
+                <h4 className="font-serif text-base font-semibold leading-snug truncate">
+                  {selectedNearby.name}
+                </h4>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Close nearby place details"
+                onClick={() => setSelectedNearby(null)}
+                className="rounded-lg p-1 text-[var(--trek-muted)] hover:bg-[var(--trek-surface-subtle)] hover:text-[var(--trek-text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {selectedNearby.address && (
+              <p className="text-xs text-[var(--trek-muted)] line-clamp-2">
+                {selectedNearby.address}
+              </p>
+            )}
+
+            {selectedNearby.opening_hours && (
+              <div className="flex items-center gap-1.5 text-xs text-[var(--trek-muted)]">
+                <Clock className="h-3.5 w-3.5 text-[var(--trek-accent)] shrink-0" />
+                <span className="truncate">{selectedNearby.opening_hours}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                variant="primary"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={savingNearbyId === selectedNearby.id}
+                onClick={() => handleSaveNearbyToTrip(selectedNearby)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Save to Trip
+              </Button>
+
+              <Button variant="secondary" size="sm" className="h-8 text-xs" asChild>
+                <a
+                  href={getGoogleMapsDirectionsUrl({
+                    lat: selectedNearby.lat,
+                    lng: selectedNearby.lng,
+                    address: selectedNearby.address,
+                    name: selectedNearby.name,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Navigation className="h-3.5 w-3.5" />
+                  Directions
+                </a>
+              </Button>
+
+              {selectedNearby.url && (
+                <Button variant="ghost" size="sm" className="h-8 text-xs" asChild>
+                  <a
+                    href={selectedNearby.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Website
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Interactive Locations Directory (shows all matching stays & places) */}
-      {filteredPins.length > 0 && (
+      {/* Interactive Locations Directory */}
+      {(filteredPins.length > 0 || visibleNearbyPois.length > 0) && (
         <div className="space-y-1.5 pt-1">
           <div className="text-xs font-medium text-[var(--trek-muted)]">
-            Locations ({filteredPins.length})
+            Locations ({filteredPins.length} saved
+            {visibleNearbyPois.length > 0 ? ` · ${visibleNearbyPois.length} nearby` : ""})
           </div>
           <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
             {filteredPins.map((item) => {
@@ -762,7 +1010,10 @@ export function TripMap({
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setSelectedPinId(id)}
+                  onClick={() => {
+                    setSelectedNearby(null);
+                    setSelectedPinId(id);
+                  }}
                   className={cn(
                     "w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-[border-color,background-color] cursor-pointer",
                     isSelected
@@ -790,6 +1041,43 @@ export function TripMap({
                       Unpinned
                     </Badge>
                   )}
+                </button>
+              );
+            })}
+
+            {visibleNearbyPois.map((poi) => {
+              const isSelected = selectedNearby?.id === poi.id;
+              return (
+                <button
+                  key={poi.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPinId(null);
+                    setSelectedNearby(poi);
+                  }}
+                  className={cn(
+                    "w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-[border-color,background-color] cursor-pointer",
+                    isSelected
+                      ? "border-[var(--trek-accent)] bg-[var(--trek-surface-subtle)]"
+                      : "border-[var(--trek-border)] bg-[var(--trek-bg)] hover:border-[var(--trek-accent)]/50"
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full shrink-0 bg-white"
+                      style={{ border: `2.5px solid ${poi.color}` }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium truncate">{poi.name}</div>
+                      <div className="text-[11px] text-[var(--trek-muted)] truncate">
+                        Nearby {poi.category}
+                        {poi.address ? ` · ${poi.address}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <Badge variant="subtle" className="text-[10px] shrink-0">
+                    Nearby
+                  </Badge>
                 </button>
               );
             })}
