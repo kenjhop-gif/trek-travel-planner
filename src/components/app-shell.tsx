@@ -11,7 +11,6 @@ import {
   HardDrive,
   Luggage,
   RefreshCw,
-  RotateCcw,
   Sparkles,
   Upload,
   WifiOff,
@@ -27,7 +26,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
@@ -52,7 +50,6 @@ export function AppShell({
     isDemoMode,
     exportDataJson,
     importDataJson,
-    resetDemoData,
     syncConfigured,
     syncCode,
     syncStatus,
@@ -74,11 +71,6 @@ export function AppShell({
 
   const upcomingTrips = trips.filter((t) => t.status === "upcoming");
   const archivedTrips = trips.filter((t) => t.status === "archived");
-
-  function handleResetDemo() {
-    resetDemoData();
-    toast.success("Demo trips restored to defaults");
-  }
 
   function handleExportBackup() {
     try {
@@ -127,11 +119,6 @@ export function AppShell({
               Trek
             </span>
           </Link>
-          {isDemoMode && (
-            <Badge variant="subtle" className="text-[11px] px-2 py-0.5">
-              Demo
-            </Badge>
-          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
@@ -271,15 +258,6 @@ export function AppShell({
                   Import
                 </Button>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleResetDemo}
-                className="w-full h-7 text-[11px] text-[var(--trek-muted)]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reset Sample Trips
-              </Button>
             </div>
           ) : (
             <div className="text-xs text-[var(--trek-muted)] px-1">
@@ -359,11 +337,6 @@ export function AppShell({
                   <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
                     <Upload className="h-4 w-4 text-[var(--trek-muted)]" />
                     Import Backup JSON
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={handleResetDemo}>
-                    <RotateCcw className="h-4 w-4 text-[var(--trek-muted)]" />
-                    Reset Sample Trips
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
