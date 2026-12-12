@@ -95,6 +95,7 @@ interface TrekContextValue {
   togglePlaceVisited: (id: string) => Promise<void>;
   deletePlace: (id: string) => Promise<void>;
   createList: (title: string, tripId: string) => Promise<TripList>;
+  renameList: (listId: string, title: string) => Promise<void>;
   deleteList: (listId: string) => Promise<void>;
   saveListAsTemplate: (listId: string) => Promise<TripList | null>;
   importTemplateToTrip: (templateId: string, tripId: string) => Promise<TripList | null>;
@@ -1290,6 +1291,23 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
     [isDemoMode, persistPatch]
   );
 
+  const renameList = useCallback(
+    async (listId: string, title: string) => {
+      const cleaned = title.trim();
+      if (!cleaned) return;
+      const supabase = !isDemoMode ? getSupabaseClient() : null;
+      if (supabase) {
+        await supabase.from("lists").update({ title: cleaned }).eq("id", listId);
+      }
+      const nextLists = snapshotRef.current.lists.map((l) =>
+        l.id === listId ? { ...l, title: cleaned } : l
+      );
+      setLists(nextLists);
+      if (isDemoMode) persistPatch({ lists: nextLists });
+    },
+    [isDemoMode, persistPatch]
+  );
+
   const deleteList = useCallback(
     async (listId: string) => {
       const supabase = !isDemoMode ? getSupabaseClient() : null;
@@ -1614,6 +1632,7 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       togglePlaceVisited,
       deletePlace,
       createList,
+      renameList,
       deleteList,
       saveListAsTemplate,
       importTemplateToTrip,
@@ -1670,6 +1689,7 @@ export function TrekProvider({ children }: { children: React.ReactNode }) {
       togglePlaceVisited,
       deletePlace,
       createList,
+      renameList,
       deleteList,
       saveListAsTemplate,
       importTemplateToTrip,

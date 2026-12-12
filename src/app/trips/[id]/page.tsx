@@ -15,10 +15,13 @@ import {
   Map as MapIcon,
   MapPin,
   Navigation,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Plane,
   Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
@@ -127,12 +130,17 @@ export default function TripDetailPage() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [mapDayFilter, setMapDayFilter] = useState<string>("all");
+  const [isMapPanelOpen, setIsMapPanelOpen] = useState(true);
   const [clock, setClock] = useState<{ time: string; date: string } | null>(null);
 
   function handleSelectPinFromContent(pinId: string | null) {
     setSelectedPinId(pinId);
-    if (pinId && typeof window !== "undefined" && window.innerWidth < 1280 && activeTab !== "places") {
-      setActiveTab("places");
+    if (pinId && typeof window !== "undefined") {
+      if (window.innerWidth >= 1280) {
+        setIsMapPanelOpen(true);
+      } else if (activeTab !== "places") {
+        setActiveTab("places");
+      }
     }
   }
 
@@ -177,8 +185,9 @@ export default function TripDetailPage() {
   const countdown = getTripCountdown(trip.start_date, trip.end_date);
   const daysCount = getTripDaysCount(trip.start_date, trip.end_date);
   const coverSrc = trip.cover_image || COVER_PHOTO_PRESETS[0].url;
-  const showRightMapPanel =
+  const canShowRightMapPanel =
     activeTab === "stays" || activeTab === "places" || activeTab === "itinerary";
+  const showRightMapPanel = canShowRightMapPanel && isMapPanelOpen;
 
   const nextFlight = flights[0] ?? null;
   const primaryStay = stays[0] ?? null;
@@ -229,6 +238,26 @@ export default function TripDetailPage() {
       }
       headerRight={
         <div className="flex items-center gap-1.5">
+          {canShowRightMapPanel && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsMapPanelOpen((open) => !open)}
+              className="hidden xl:inline-flex"
+            >
+              {isMapPanelOpen ? (
+                <>
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                  <span>Hide Map</span>
+                </>
+              ) : (
+                <>
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <span>Show Map</span>
+                </>
+              )}
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => setEditModalOpen(true)}>
             <Pencil className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Edit Trip</span>
@@ -246,7 +275,23 @@ export default function TripDetailPage() {
       }
       rightPanel={
         showRightMapPanel ? (
-          <div className="p-5">
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium uppercase tracking-wider text-[var(--trek-muted)]">
+                Trip Map
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsMapPanelOpen(false)}
+                aria-label="Close trip map"
+                className="h-7 px-2 text-xs text-[var(--trek-muted)] hover:text-[var(--trek-text)]"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Close</span>
+              </Button>
+            </div>
             <TripMap
               trip={trip}
               stays={stays}

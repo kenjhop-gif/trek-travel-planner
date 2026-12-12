@@ -6,8 +6,10 @@ import {
   Check,
   CheckSquare,
   Download,
+  Pencil,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTrek } from "@/lib/store";
@@ -33,6 +35,7 @@ export function ListsTab({ tripId }: ListsTabProps) {
     getTemplateLists,
     getItemsForList,
     createList,
+    renameList,
     deleteList,
     saveListAsTemplate,
     importTemplateToTrip,
@@ -48,6 +51,8 @@ export function ListsTab({ tripId }: ListsTabProps) {
   const [activeListId, setActiveListId] = useState<string | null>(null);
   const [newListTitle, setNewListTitle] = useState("");
   const [newItemLabel, setNewItemLabel] = useState("");
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
 
   useEffect(() => {
     if (tripLists.length === 0) {
@@ -69,17 +74,59 @@ export function ListsTab({ tripId }: ListsTabProps) {
     [activeList, getItemsForList]
   );
 
+  useEffect(() => {
+    setIsRenaming(false);
+  }, [activeListId]);
+
   const completedCount = items.filter((i) => i.checked).length;
   const progressPct =
     items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0;
 
+  function getNextBlankListTitle(): string {
+    const existing = new Set(tripLists.map((l) => l.title.toLowerCase()));
+    if (!existing.has("untitled list")) return "Untitled List";
+    let n = 2;
+    while (existing.has(`untitled list ${n}`)) {
+      n += 1;
+    }
+    return `Untitled List ${n}`;
+  }
+
   async function handleCreateList(e: React.FormEvent) {
     e.preventDefault();
-    if (!newListTitle.trim()) return;
-    const created = await createList(newListTitle.trim(), tripId);
+    const title = newListTitle.trim() || getNextBlankListTitle();
+    const created = await createList(title, tripId);
     setNewListTitle("");
     setActiveListId(created.id);
     toast.success(`Created list "${created.title}"`);
+  }
+
+  async function handleCreateBlankList() {
+    const title = getNextBlankListTitle();
+    const created = await createList(title, tripId);
+    setActiveListId(created.id);
+    toast.success(`Created list "${created.title}"`);
+  }
+
+  function startRenaming() {
+    if (!activeList) return;
+    setRenameDraft(activeList.title);
+    setIsRenaming(true);
+  }
+
+  async function handleSaveRename(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!activeList) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setIsRenaming(false);
+      return;
+    }
+    if (trimmed !== activeList.title) {
+      await renameList(activeList.id, trimmed);
+      toast.success(`Renamed list to "${trimmed}"`);
+    }
+    setIsRenaming(false);
   }
 
   async function handleAddItem(e: React.FormEvent) {
@@ -189,9 +236,9 @@ export function ListsTab({ tripId }: ListsTabProps) {
             value={newListTitle}
             onChange={(e) => setNewListTitle(e.target.value)}
             placeholder="New list name..."
-            className="h-9 w-44 text-sm"
+            className="h-9 flex-1 sm:w-44 text-sm"
           />
-          <Button type="submit" variant="outline" size="sm" className="h-9">
+          <Button type="submit" variant="outline" size="sm" className="h-9 shrink-0">
             <Plus className="h-4 w-4" />
             New List
           </Button>
@@ -200,22 +247,84 @@ export function ListsTab({ tripId }: ListsTabProps) {
 
       {/* Active List Card */}
       {!activeList ? (
-        <div className="rounded-2xl border border-dashed border-[var(--trek-border)] bg-[var(--trek-surface)] p-10 text-center space-y-3">
+        <div className="rounded-2xl border border-dashed border-[var(--trek-border)] bg-[var(--trek-surface)] p-10 text-center space-y-4">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--trek-surface-subtle)] text-[var(--trek-accent)]">
             <CheckSquare className="h-5 w-5" />
           </div>
-          <h3 className="font-serif text-lg font-semibold">No checklists for this trip yet</h3>
-          <p className="text-sm text-[var(--trek-muted)] max-w-md mx-auto">
-            Create a Packing or Pre-Trip Tasks list above, or import a reusable template.
-          </p>
+          <div className="space-y-1.5">
+            <h3 className="font-serif text-lg font-semibold">No checklists for this trip yet</h3>
+            <p className="text-sm text-[var(--trek-muted)] max-w-md mx-auto">
+              Create a blank checklist or import a reusable template to start organizing.
+            </p>
+          </div>
+          <Button type="button" onClick={handleCreateBlankList}>
+            <Plus className="h-4 w-4" />
+            Create Blank List
+          </Button>
         </div>
       ) : (
         <div className="rounded-2xl border border-[var(--trek-border)] bg-[var(--trek-surface)] p-5 space-y-5 shadow-sm">
           {/* Header & Progress Bar */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <h3 className="font-serif text-xl font-semibold">{activeList.title}</h3>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {isRenaming ? (
+                  <form onSubmit={handleSaveRename} className="flex items-center gap-1.5">
+                    <Input
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setIsRenaming(false);
+                        }
+                      }}
+                      autoFocus
+                      className="h-8 w-44 sm:w-56 text-sm"
+                      aria-label="List name"
+                    />
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Save list name"
+                      className="h-8 w-8"
+                    >
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setIsRenaming(false)}
+                      aria-label="Cancel rename"
+                      className="h-8 w-8"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={startRenaming}
+                      className="font-serif text-xl font-semibold text-left hover:text-[var(--trek-accent)] transition-[color] cursor-pointer truncate"
+                      title="Click to rename list"
+                    >
+                      {activeList.title}
+                    </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={startRenaming}
+                      aria-label={`Rename ${activeList.title}`}
+                      className="h-7 w-7 text-[var(--trek-muted)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                )}
                 <Badge variant="subtle" className="font-mono">
                   {completedCount} / {items.length} completed
                 </Badge>
